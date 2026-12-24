@@ -24,6 +24,7 @@ See [`docs/rune-ui/PRD.md`](../../docs/rune-ui/PRD.md) and [`docs/rune-ui/PLAN.m
 - Native desktop menus (File / View / Help) via Rune `MenuItem` in interactive runs.
 - macOS shims: Carbon secure-input toggle driven by password-input/focus, `rustty://` automation URLs for Shortcuts/App Intents/AppleScript, Finder open-files, reopen, and clipboard Services action. See `docs/rune-ui/MACOS_SHIMS.md`.
 - Config integration: reads the existing rustty/Ghostty config files through `rustty-config` for `font-size`, `command` (shell for new tabs), background/foreground/cursor colours and `scrollback-limit-bytes`.
+- Windows ConPTY PTY path verified on Windows Server 2025 (Rust 1.99.1 GNU + MSYS2); answers the ConPTY `CSI 6n` startup query automatically.
 - Accessibility: roles/labels on tabs, toolbar buttons, panes, dialogs and selectable terminal rows.
 - Dynamic pane sizing via `on_drawn_layout_tx`; headless PNG snapshot and tree dump support from Rune.
 
