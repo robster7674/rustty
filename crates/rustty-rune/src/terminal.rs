@@ -139,6 +139,14 @@ impl TerminalView {
         &self.terminal
     }
 
+    /// Scroll the viewport through scrollback (negative moves toward earlier
+    /// history, positive toward the active area).
+    pub fn scroll(&mut self, delta: isize) {
+        self.terminal
+            .scroll_viewport(rustty_vt::terminal::ScrollViewport::Delta(delta));
+        self.refresh();
+    }
+
     pub fn default_rgb(&self) -> (Rgb, Rgb) {
         let fg = Rgb::from_vt(self.render.colors.foreground);
         let bg = Rgb::from_vt(self.render.colors.background);

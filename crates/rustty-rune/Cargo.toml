@@ -19,3 +19,6 @@ rune = { workspace = true }
 rustty-vt = { workspace = true }
 rustty-os = { workspace = true }
 libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+portable-pty = "0.9"

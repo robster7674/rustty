@@ -71,6 +71,7 @@ fn app_runtime_tag(rt: build_config::apprt::Runtime) -> &'static str {
     match rt {
         build_config::apprt::Runtime::None => "none",
         build_config::apprt::Runtime::Gtk => "gtk",
+        build_config::apprt::Runtime::Rune => "rune",
     }
 }
 

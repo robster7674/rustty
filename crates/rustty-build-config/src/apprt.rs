@@ -20,17 +20,23 @@ pub enum Runtime {
     /// GTK4. Rich windowed application. This uses a full GObject-based
     /// approach to building the application.
     Gtk,
+
+    /// Rune. Cross-platform Rust UI (macOS, Windows, Linux/FreeBSD, web and
+    /// mobile targets) backed by the shared terminal engine. This is the
+    /// default desktop runtime; GTK remains available through the legacy
+    /// `gtk` feature.
+    Rune,
 }
 
 impl Runtime {
     pub const fn default_for(target: Target) -> Runtime {
         match target.os {
-            // The Linux and FreeBSD default is GTK because it is a full
-            // featured application.
-            crate::os::Os::Linux | crate::os::Os::Freebsd => Runtime::Gtk,
-            // Otherwise, we do NONE so we don't create an exe and we create
-            // libghostty. On macOS, Xcode is used to build the app that links
-            // to libghostty.
+            // Desktop targets use the cross-platform Rune UI by default.
+            crate::os::Os::Linux
+            | crate::os::Os::Freebsd
+            | crate::os::Os::Windows
+            | crate::os::Os::Macos => Runtime::Rune,
+            // Embedded/headless targets produce no desktop executable.
             _ => Runtime::None,
         }
     }

@@ -274,8 +274,8 @@ fn new_window_not_supported() {
 // (Linux, FreeBSD); there the test reports `ignored` instead of returning `ok`.
 #[test]
 #[cfg_attr(
-    any(target_os = "linux", target_os = "freebsd"),
-    ignore = "no-args launches the GTK app on this target, not the banner (R14)"
+    any(target_os = "linux", target_os = "freebsd", target_os = "macos", target_os = "windows"),
+    ignore = "no-args launches a desktop GUI app on this target, not the banner (R14)"
 )]
 fn no_args_usage_banner() {
     assert_eq!(

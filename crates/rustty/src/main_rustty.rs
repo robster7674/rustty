@@ -334,6 +334,16 @@ pub fn main() {
     // `app_runtime() == .gtk` but no compiled arm, so it fell through to the
     // `unimplemented!` below — a deterministic panic where the reference
     // launches its GUI.
+    #[cfg(feature = "rune")]
+    if build_config::app_runtime() == build_config::Runtime::Rune {
+        // Hand off to the cross-platform Rune UI. The Rune app owns its own
+        // event loop; the legacy GTK path stays available behind the `gtk`
+        // feature, but the default desktop runtime is Rune.
+        rustty_apprt::deinit();
+        rustty_rune::run();
+        std::process::exit(0);
+    }
+
     #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))]
     if build_config::app_runtime() == build_config::Runtime::Gtk {
         // `run_gtk` diverges (`-> !`): every arm ends in `std::process::exit`
@@ -361,10 +371,14 @@ pub fn main() {
 // compiles that runtime's backend. Building the binary there without the `gtk`
 // feature would give it a runtime with no backend, so it is refused at build
 // time (parity S44-F5).
-#[cfg(all(any(target_os = "linux", target_os = "freebsd"), not(feature = "gtk")))]
+#[cfg(all(
+    any(target_os = "linux", target_os = "freebsd"),
+    not(feature = "gtk"),
+    not(feature = "rune")
+))]
 compile_error!(
-    "the rustty binary needs the `gtk` feature on Linux and FreeBSD, where its \
-     app runtime is GTK (pass `--features gtk`, which the default features include)"
+    "the rustty binary needs the `rune` feature (default) or the legacy `gtk` \
+     feature on Linux and FreeBSD"
 );
 
 /// PORTS: `main_ghostty.zig:96-112` — the GUI launch leaf for the NATIVE gtk4-rs

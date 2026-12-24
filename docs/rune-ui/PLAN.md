@@ -8,6 +8,21 @@ Phase 1 demo snapshot: [phase1-demo.png](phase1-demo.png) (generated with `cargo
 
 Replace Rustty's per-platform native UI bindings (macOS SwiftUI app over the C ABI and the Linux/FreeBSD GTK4/libadwaita backend) with one cross-platform Rust UI built on Rune, while keeping `rustty-vt`, config, input and termio parity untouched.
 
+
+## Execution status (2026-12-24)
+
+| Phase | State | Notes |
+| --- | --- | --- |
+| 0 Foundation | Complete | Fork, clone, branch `rune-ui`, Rune pin, PRD + plan. |
+| 1 Vertical slice | Complete | `rustty-rune`: `rustty-vt` render-state adapter, Unix PTY, key encoder, tabs, demo scene, headless PNG/tree, tests. |
+| 2 Desktop chrome parity | Implemented core subset | Split panes, command palette, settings (font size, shell), in-window quick terminal, scrollback, selectable/copy/paste text, dynamic pane/PTY resize, accessibility roles/labels, scenes `split`/`palette`/`settings`/`quick`. Native OS menu bar/tray/notifications/global shortcuts and full config-file reading are still open. |
+| 3 Linux/FreeBSD cutover | Wired | `Runtime::Rune` added and is `default_for` on Linux/FreeBSD/Windows/macOS; `rustty` binary default features are `rune` + `simd` and dispatch to `rustty_rune::run`; GTK backend remains opt-in via the legacy `gtk` feature and has not been deleted. Packaging/removal pending. |
+| 4 macOS cutover | Runtime switch wired; platform shims pending | Desktop default runtime is Rune; SwiftUI sources and Xcode packaging are still in tree; AppleScript, App Intents, secure input and bundle/signing migration are not done. |
+| 5 Windows | Runtime switch + ConPTY code wired (unverified on Windows) | Rune windowing is cross-platform and runtime default is Rune; Windows PTY uses ConPTY through the target-gated `portable-pty` dependency (`cfg(windows)`). Not compile/tested on a Windows host in this environment. |
+| 6 Hardening/cleanup | In progress | Headless scenes and tests exist; terminal grid performance work, removal of dead native bindings and full CI matrix remain open. |
+
+Screenshots: `phase1-demo.png`, `phase2-overview.png`.
+
 ## Guiding decisions
 
 1. **`rustty-rune` is additive and outside the Ghostty parity contract.** It is a new workspace member; existing parity gates and crates are not weakened.

@@ -766,6 +766,7 @@ const fn tagNameRuntime(v: build_config::Runtime) -> &'static str {
     match v {
         build_config::Runtime::None => "none",
         build_config::Runtime::Gtk => "gtk",
+        build_config::Runtime::Rune => "rune",
     }
 }
 

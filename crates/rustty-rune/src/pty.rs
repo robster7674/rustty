@@ -199,7 +199,150 @@ mod imp {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+mod win {
+    use super::*;
+    use std::io::{Read, Write};
+
+    use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
+
+    /// Windows PTY backed by ConPTY through `portable-pty`.
+    pub struct PtySession {
+        master: Box<dyn MasterPty + Send>,
+        writer: Mutex<Box<dyn Write + Send>>,
+        child: Mutex<Box<dyn Child + Send + Sync>>,
+        incoming: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl PtySession {
+        pub fn spawn(
+            rows: u16,
+            cols: u16,
+            shell_override: Option<&str>,
+            wake: Option<Waker>,
+        ) -> Result<PtySession, String> {
+            let shell = shell_override
+                .map(str::to_owned)
+                .or_else(|| std::env::var("COMSPEC").ok())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "cmd.exe".to_owned());
+            Self::spawn_program(&shell, &[&shell], rows, cols, wake)
+        }
+
+        pub fn spawn_command(
+            program: &str,
+            args: &[&str],
+            rows: u16,
+            cols: u16,
+            wake: Option<Waker>,
+        ) -> Result<PtySession, String> {
+            let mut argv = Vec::with_capacity(args.len() + 1);
+            argv.push(program);
+            argv.extend_from_slice(args);
+            Self::spawn_program(program, &argv, rows, cols, wake)
+        }
+
+        fn spawn_program(
+            program: &str,
+            argv: &[&str],
+            rows: u16,
+            cols: u16,
+            wake: Option<Waker>,
+        ) -> Result<PtySession, String> {
+            let pair = native_pty_system()
+                .openpty(PtySize {
+                    rows,
+                    cols,
+                    pixel_width: 0,
+                    pixel_height: 0,
+                })
+                .map_err(|e| format!("ConPTY open failed: {e}"))?;
+            let mut cmd = CommandBuilder::new(program);
+            for arg in argv.iter().skip(1) {
+                cmd.arg(arg);
+            }
+            cmd.env("TERM", "xterm-256color");
+            cmd.env("COLORTERM", "truecolor");
+            let child = pair
+                .slave
+                .spawn_command(cmd)
+                .map_err(|e| format!("ConPTY spawn failed: {e}"))?;
+            drop(pair.slave);
+            let mut reader = pair
+                .master
+                .try_clone_reader()
+                .map_err(|e| format!("ConPTY reader failed: {e}"))?;
+            let writer = pair
+                .master
+                .take_writer()
+                .map_err(|e| format!("ConPTY writer failed: {e}"))?;
+            let incoming = Arc::new(Mutex::new(Vec::new()));
+            let reader_buf = Arc::clone(&incoming);
+            let reader_wake = wake;
+            std::thread::Builder::new()
+                .name("rustty-rune-conpty".to_owned())
+                .spawn(move || {
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        match reader.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                {
+                                    let mut guard =
+                                        reader_buf.lock().unwrap_or_else(|e| e.into_inner());
+                                    guard.extend_from_slice(&buf[..n]);
+                                }
+                                if let Some(wake) = &reader_wake {
+                                    wake();
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                            Err(_) => break,
+                        }
+                    }
+                    if let Some(wake) = &reader_wake {
+                        wake();
+                    }
+                })
+                .map_err(|e| format!("spawn reader thread failed: {e}"))?;
+            Ok(PtySession {
+                master: pair.master,
+                writer: Mutex::new(writer),
+                child: Mutex::new(child),
+                incoming,
+            })
+        }
+
+        pub fn drain(&self) -> Vec<u8> {
+            let mut guard = self.incoming.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::take(&mut *guard)
+        }
+
+        pub fn write(&self, bytes: &[u8]) -> std::io::Result<()> {
+            let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+            writer.write_all(bytes)
+        }
+
+        pub fn resize(&self, rows: u16, cols: u16) {
+            let _ = self.master.resize(PtySize {
+                rows,
+                cols,
+                pixel_width: 0,
+                pixel_height: 0,
+            });
+        }
+    }
+
+    impl Drop for PtySession {
+        fn drop(&mut self) {
+            let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 mod imp {
     use super::*;
 
@@ -212,7 +355,7 @@ mod imp {
             _shell_override: Option<&str>,
             _wake: Option<Waker>,
         ) -> Result<PtySession, String> {
-            Err("PTY spawning on this platform arrives in Phase 5 (ConPTY)".to_owned())
+            Err("PTY spawning is not supported on this platform".to_owned())
         }
 
         pub fn spawn_command(
@@ -222,7 +365,7 @@ mod imp {
             _cols: u16,
             _wake: Option<Waker>,
         ) -> Result<PtySession, String> {
-            Err("PTY spawning on this platform arrives in Phase 5 (ConPTY)".to_owned())
+            Err("PTY spawning is not supported on this platform".to_owned())
         }
 
         pub fn drain(&self) -> Vec<u8> {
@@ -237,4 +380,9 @@ mod imp {
     }
 }
 
+#[cfg(unix)]
 pub use imp::PtySession;
+#[cfg(not(any(unix, windows)))]
+pub use imp::PtySession;
+#[cfg(windows)]
+pub use win::PtySession;

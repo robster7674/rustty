@@ -190,6 +190,7 @@ authors = ["rustty contributors"]
 # Internal crates are referenced by path so members can declare each other as
 # `dep.workspace = true` once real wiring lands. Versions track the workspace.
 rune = { git = "https://github.com/anomalyco/rune", rev = "e03219e4bda8c263abf7883cf95a2f6a43a24687" }
+rustty-rune = { path = "crates/rustty-rune" }
 rustty-util = { path = "crates/rustty-util" }
 rustty-build-config = { path = "crates/rustty-build-config" }
 rustty-identity = { path = "crates/rustty-identity" }

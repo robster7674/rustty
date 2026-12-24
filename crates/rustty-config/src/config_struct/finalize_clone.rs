@@ -273,6 +273,9 @@ impl Config {
         match rustty_build_config::app_runtime() {
             // .none => {},
             rustty_build_config::Runtime::None => {}
+            // Rune owns its own windowing; GTK-only single-instance defaults do
+            // not apply.
+            rustty_build_config::Runtime::Rune => {}
             // .gtk => {
             rustty_build_config::Runtime::Gtk => {
                 // switch (self.@"gtk-single-instance") {

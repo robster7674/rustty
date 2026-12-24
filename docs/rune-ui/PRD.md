@@ -1,6 +1,6 @@
 # Rustty on Rune: Cross-Platform UI PRD
 
-Status: Draft — Phase 1 vertical slice implemented on branch `rune-ui` · 2026-12-24 · Repository: robster7674/rustty (fork of AirelyDev/rustty) · Rune pin: e03219e4bda8c263abf7883cf95a2f6a43a24687 (anomalyco/rune)
+Status: Draft — Phase 2 core chrome implemented, Rune runtime wired as desktop default on branch `rune-ui` · 2026-12-24 · Repository: robster7674/rustty (fork of AirelyDev/rustty) · Rune pin: e03219e4bda8c263abf7883cf95a2f6a43a24687 (anomalyco/rune)
 
 ## 1. Summary
 
@@ -124,3 +124,7 @@ macOS (Metal/AppKit shims) · Linux/FreeBSD (Wayland/X11) · Windows (Win32) · 
 - Minimum Rune feature set for release builds.
 - Visual language: unified Rune design across platforms versus platform-conventional styling.
 - Timeline and scope for web/mobile Rustty.
+
+## Implementation status
+
+Branch `rune-ui` now carries the Phase 2 core chrome in `crates/rustty-rune`: tabs, split panes with dynamic resize, command palette, settings (font size, shell), in-window quick terminal, scrollback, selectable/copied/pasted terminal text, accessibility labels and roles, and headless scenes `demo`, `split`, `palette`, `settings`, `quick`. `Runtime::Rune` is added and set as `default_for` on Linux, FreeBSD, Windows and macOS; the `rustty` binary defaults to the `rune` feature and hands off to `rustty_rune::run`, with the legacy GTK backend opt-in. Windows ConPTY is wired through a target-gated `portable-pty` dependency but has not been compiled or tested on Windows here; macOS platform shims (AppleScript, App Intents, secure input) and full removal of SwiftUI and GTK sources remain open.

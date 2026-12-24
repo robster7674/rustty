@@ -1,387 +1,190 @@
-//! Rustty on Rune — Phase 1 vertical slice.
+//! Rustty on Rune — a cross-platform Rune UI shell over `rustty-vt`.
 //!
-//! A Rune UI shell over `rustty-vt`: tabs, a terminal surface rendered from
-//! `RenderState`, PTY input/output on Unix, and a deterministic `demo` scene
-//! for headless snapshots. This crate is additive and outside the Ghostty
-//! parity contract.
+//! This crate is additive and outside the Ghostty parity contract. It owns
+//! application state (tabs, split panes, PTYs), the Rune view, key binding and
+//! the deterministic scenes used for headless verification.
 
 pub mod keys;
 pub mod pty;
+pub mod state;
 pub mod terminal;
+pub mod view;
 
-use rune::tok::theme;
-use rune::{col, el, row, text, Tx, Waker};
-use rune::{AppSpec, Color, Cx, El, Key, KeyEvent, Span};
+use rune::{AppSpec, Cx, El, Key, KeyEvent, Tx, Waker};
 
-use crate::pty::PtySession;
-use crate::terminal::{Rgb, ScreenSnapshot, TerminalView};
+use crate::state::{SplitDir, State};
 
-const CELL_W: f32 = 8.43;
-const CELL_H: f32 = 18.0;
-const TERM_COLS: u16 = 80;
-const TERM_ROWS: u16 = 24;
-
-const DEMO_ANSI: &[u8] = concat!(
-    "\x1b[2J\x1b[H",
-    "\x1b[1;38;2;137;180;250mrustty on rune\x1b[0m\r\n",
-    "\x1b[38;2;166;173;200mCross-platform UI vertical slice — Rune renders the chrome,\r\n",
-    "rustty-vt owns the terminal, and the PTY bridge keeps a real shell alive.\x1b[0m\r\n",
-    "\r\n",
-    "\x1b[1;38;2;249;226;175mStyles\x1b[0m  ",
-    "\x1b[1mbold\x1b[0m ",
-    "\x1b[3mitalic\x1b[0m ",
-    "\x1b[4munderline\x1b[0m ",
-    "\x1b[7minverse\x1b[0m\r\n",
-    "\x1b[1;38;2;166;227;161mPalette\x1b[0m ",
-    "\x1b[31mred\x1b[0m ",
-    "\x1b[32mgreen\x1b[0m ",
-    "\x1b[33myellow\x1b[0m ",
-    "\x1b[34mblue\x1b[0m ",
-    "\x1b[35mmagenta\x1b[0m ",
-    "\x1b[36mcyan\x1b[0m\r\n",
-    "\x1b[48;2;49;50;68m\x1b[38;2;205;214;244m cell background \x1b[0m ",
-    "wide: \x1b[1;38;2;245;194;231m你好 →\x1b[0m\r\n",
-    "\r\n",
-    "\x1b[38;2;166;173;200mTabs are Rune elements; the grid below is drawn from rustty-vt RenderState.\x1b[0m\r\n",
-    "\r\n",
-    "\x1b[38;2;166;173;200m$ \x1b[0m"
-).as_bytes();
-
-struct Tab {
-    title: String,
-    view: TerminalView,
-    pty: Option<PtySession>,
-}
-
-pub struct State {
-    tabs: Vec<Tab>,
-    active: usize,
-    next_id: u32,
-    waker: Option<Waker>,
-    spawn_shell: bool,
-    status: String,
-}
-
-impl State {
-    pub fn new(spawn_shell: bool) -> State {
-        let mut state = State {
-            tabs: Vec::new(),
-            active: 0,
-            next_id: 1,
-            waker: None,
-            spawn_shell,
-            status: "ready".to_owned(),
-        };
-        state.push_tab(None);
-        state
+fn shortcut_char(event: &KeyEvent) -> Option<char> {
+    if !(event.mods.cmd && event.mods.shift) {
+        return None;
     }
-
-    fn push_tab(&mut self, shell: Option<&str>) -> usize {
-        let view = TerminalView::new(TERM_COLS, TERM_ROWS);
-        let pty = if self.spawn_shell {
-            match PtySession::spawn(TERM_ROWS, TERM_COLS, shell, self.waker.clone()) {
-                Ok(pty) => Some(pty),
-                Err(err) => {
-                    self.status = format!("shell failed: {err}");
-                    None
-                }
+    match &event.key {
+        Key::Command(c) => Some(c.to_ascii_lowercase()),
+        Key::Text(t) => {
+            let mut chars = t.chars();
+            let c = chars.next()?;
+            if chars.next().is_some() {
+                return None;
             }
-        } else {
-            None
-        };
-        let id = self.next_id;
-        self.next_id += 1;
-        self.tabs.push(Tab {
-            title: format!("Terminal {id}"),
-            view,
-            pty,
-        });
-        let index = self.tabs.len() - 1;
-        self.active = index;
-        self.status = format!("{TERM_COLS}x{TERM_ROWS} · Rune UI · rustty-vt");
-        index
-    }
-
-    pub fn new_tab(&mut self) {
-        self.push_tab(None);
-    }
-
-    pub fn close_tab(&mut self, index: usize) {
-        if self.tabs.len() <= 1 || index >= self.tabs.len() {
-            return;
+            Some(c.to_ascii_lowercase())
         }
-        self.tabs.remove(index);
-        if self.active >= self.tabs.len() {
-            self.active = self.tabs.len() - 1;
-        } else if self.active > index {
-            self.active -= 1;
-        }
+        _ => None,
     }
-
-    fn start_shell(&mut self, index: usize) {
-        if !self.spawn_shell {
-            return;
-        }
-        let Some(tab) = self.tabs.get_mut(index) else {
-            return;
-        };
-        if tab.pty.is_some() {
-            return;
-        }
-        let (cols, rows) = tab.view.size();
-        tab.pty = PtySession::spawn(rows, cols, None, self.waker.clone()).ok();
-    }
-
-    fn write_active(&mut self, bytes: &[u8]) {
-        if bytes.is_empty() {
-            return;
-        }
-        if let Some(tab) = self.tabs.get(self.active) {
-            if let Some(pty) = &tab.pty {
-                let _ = pty.write(bytes);
-            }
-        }
-    }
-
-    fn active_snapshot(&self) -> Option<ScreenSnapshot> {
-        self.tabs.get(self.active).map(|tab| tab.view.snapshot())
-    }
-}
-
-fn c(rgb: Rgb) -> Color {
-    Color::srgb_u8(rgb.r, rgb.g, rgb.b)
-}
-
-fn terminal_surface(snapshot: &ScreenSnapshot) -> El {
-    let mut surface = col()
-        .key("terminal-surface")
-        .w(snapshot.cols_count as f32 * CELL_W)
-        .h(snapshot.rows_count as f32 * CELL_H)
-        .fill(c(snapshot.default_bg))
-        .pt(6.0)
-        .pl(8.0);
-
-    for (y, row_snap) in snapshot.rows.iter().enumerate() {
-        let mut spans: Vec<Span> = Vec::with_capacity(row_snap.runs.len());
-        for run in &row_snap.runs {
-            let mut span = Span::new(run.start as usize, run.end as usize).color(c(run.fg));
-            if run.bg != snapshot.default_bg {
-                span = span.bg(c(run.bg), 0.0);
-            }
-            if run.bold {
-                span = span.bold();
-            }
-            if run.italic {
-                span = span.italic();
-            }
-            if run.underline {
-                span = span.underline(c(run.fg));
-            }
-            spans.push(span);
-        }
-        let row_text = text(row_snap.text.clone())
-            .font(rune::TextStyle::new(14.0, 400.0).mono().lh(CELL_H))
-            .color(c(snapshot.default_fg))
-            .h(CELL_H)
-            .spans(spans)
-            .span_radius(0.0);
-        surface = surface.child(row_text.key(format!("terminal-row-{y}")));
-    }
-
-    if snapshot.cursor.visible {
-        let x = 8.0 + snapshot.cursor.x as f32 * CELL_W;
-        let y = 6.0 + snapshot.cursor.y as f32 * CELL_H;
-        let cursor = el()
-            .key("terminal-cursor")
-            .absolute(x, y)
-            .size(CELL_W, CELL_H)
-            .border(2.0, Color::srgb_u8(137, 180, 250))
-            .fill(Color::srgb_u8(137, 180, 250).alpha(0.25));
-        surface = surface.child(cursor);
-    }
-
-    surface
-}
-
-fn view(s: &State, _: &mut Cx<State>) -> El {
-    let t = theme(true);
-    let mut tab_bar = row()
-        .key("tab-bar")
-        .w_full()
-        .h(36.0)
-        .px(6.0)
-        .gap(4.0)
-        .items_center()
-        .fill(Color::srgb_u8(24, 24, 37));
-
-    for (i, tab) in s.tabs.iter().enumerate() {
-        let active = i == s.active;
-        let title = tab.title.clone();
-        let tab_el = row()
-            .key(format!("tab-{i}"))
-            .role("tab")
-            .focusable(true)
-            .h(28.0)
-            .px(10.0)
-            .gap(8.0)
-            .items_center()
-            .radius(7.0)
-            .fill(if active {
-                Color::srgb_u8(49, 50, 68)
-            } else {
-                Color::srgb_u8(30, 30, 46)
-            })
-            .on_press(move |s: &mut State| {
-                s.active = i;
-            })
-            .child(text(title).font(rune::tok::type_::LABEL).color(if active {
-                Color::WHITE
-            } else {
-                t.text_secondary
-            }))
-            .child(
-                el().key(format!("tab-close-{i}"))
-                    .role("button")
-                    .label(format!("Close tab {}", i + 1))
-                    .px(4.0)
-                    .radius(4.0)
-                    .on_press(move |s: &mut State| s.close_tab(i))
-                    .child(
-                        text("×")
-                            .font(rune::tok::type_::LABEL)
-                            .color(t.text_secondary),
-                    ),
-            );
-        tab_bar = tab_bar.child(tab_el);
-    }
-
-    tab_bar = tab_bar.child(
-        el().key("tab-new")
-            .role("button")
-            .label("New tab")
-            .px(8.0)
-            .h(28.0)
-            .items_center()
-            .radius(7.0)
-            .fill(Color::srgb_u8(30, 30, 46))
-            .on_press(|s: &mut State| s.new_tab())
-            .child(text("+").font(rune::tok::type_::TITLE).color(t.text)),
-    );
-
-    let body = if let Some(snapshot) = s.active_snapshot() {
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .fill(c(snapshot.default_bg))
-            .child(terminal_surface(&snapshot))
-    } else {
-        col()
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .center()
-            .fill(t.bg)
-            .child(text("no tab"))
-    };
-
-    let footer = row()
-        .key("status-bar")
-        .w_full()
-        .h(24.0)
-        .px(10.0)
-        .items_center()
-        .justify_between()
-        .fill(Color::srgb_u8(24, 24, 37))
-        .child(
-            text(s.status.clone())
-                .font(rune::tok::type_::LABEL)
-                .color(t.text_secondary),
-        )
-        .child(
-            text("Ctrl+Shift+T new tab · Ctrl+Shift+W close")
-                .font(rune::tok::type_::LABEL)
-                .color(t.text_secondary),
-        );
-
-    col()
-        .key("app-root")
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(tab_bar)
-        .child(body)
-        .child(footer)
 }
 
 fn setup(s: &mut State, waker: Waker) {
     s.waker = Some(waker);
-    if s.spawn_shell {
-        for i in 0..s.tabs.len() {
-            s.start_shell(i);
-        }
-    }
+    s.start_shells();
 }
 
 fn poll(s: &mut State, _now: f64, _tx: &mut Tx) -> bool {
-    let mut changed = false;
-    for tab in &mut s.tabs {
-        let bytes = tab.pty.as_ref().map(|pty| pty.drain()).unwrap_or_default();
-        if !bytes.is_empty() {
-            tab.view.feed(&bytes);
-            changed = true;
-        }
-    }
-    changed
+    s.poll()
 }
 
-fn on_key(s: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
-    let mods = event.mods;
-    if mods.cmd && mods.shift {
-        match &event.key {
-            Key::Command('t') => {
-                s.new_tab();
+fn on_key(s: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
+    // Overlay dismissal first: Escape closes the active dialog.
+    if matches!(&event.key, Key::Escape) && !event.mods.cmd {
+        if s.palette.is_some() {
+            s.palette = None;
+            return true;
+        }
+        if s.settings_open {
+            s.settings_open = false;
+            return true;
+        }
+        if s.about_open {
+            s.about_open = false;
+            return true;
+        }
+    }
+
+    if let Some(ch) = shortcut_char(event) {
+        match ch {
+            'p' => {
+                if s.palette.is_some() {
+                    s.palette = None;
+                } else {
+                    s.open_palette();
+                }
                 return true;
             }
-            Key::Command('w') => {
-                let active = s.active;
-                s.close_tab(active);
+            't' => {
+                s.apply_action(state::ActionKind::NewTab, tx);
+                return true;
+            }
+            'w' => {
+                s.apply_action(state::ActionKind::ClosePane, tx);
+                return true;
+            }
+            'd' => {
+                s.split_focused(SplitDir::Horizontal);
+                return true;
+            }
+            'e' => {
+                s.split_focused(SplitDir::Vertical);
+                return true;
+            }
+            ',' => {
+                s.toggle_settings();
+                return true;
+            }
+            '`' => {
+                s.toggle_quick();
+                return true;
+            }
+            ']' => {
+                s.next_pane(1);
+                return true;
+            }
+            '[' => {
+                s.next_pane(-1);
                 return true;
             }
             _ => {}
         }
     }
-    if let Key::Command(c) = &event.key {
-        // On macOS (and for pure Cmd chords elsewhere) application shortcuts
-        // are not terminal input. Ctrl chords on Linux/Windows have ctrl set
-        // and go through the VT encoder below.
-        if mods.cmd && !mods.ctrl && !mods.alt {
-            let _ = c;
+
+    // While a modal dialog is open, keys outside its controls do not reach the
+    // terminal.
+    if s.palette.is_some() || s.settings_open || s.about_open {
+        return false;
+    }
+
+    // Shift+PageUp / PageDown scroll the terminal viewport through scrollback.
+    if event.mods.shift && !event.mods.cmd {
+        match &event.key {
+            Key::PageUp => {
+                s.scroll_focused(
+                    -(s.active_tab()
+                        .map(|t| t.focused_pane().map(|p| p.view.size().1).unwrap_or(24))
+                        .unwrap_or(24) as isize
+                        - 1)
+                    .max(1),
+                );
+                return true;
+            }
+            Key::PageDown => {
+                s.scroll_focused(
+                    (s.active_tab()
+                        .map(|t| t.focused_pane().map(|p| p.view.size().1).unwrap_or(24))
+                        .unwrap_or(24) as isize
+                        - 1)
+                    .max(1),
+                );
+                return true;
+            }
+            _ => {}
+        }
+    }
+
+    // Pure Cmd chords on macOS are application shortcuts, not terminal input.
+    if let Key::Command(_) = &event.key {
+        if event.mods.cmd && !event.mods.ctrl && !event.mods.alt {
             return true;
         }
     }
-    let Some(tab) = s.tabs.get(s.active) else {
+
+    if s.quick.is_some() && matches!(&event.key, Key::Escape) {
+        s.close_quick();
+        return true;
+    }
+
+    let Some(tab) = s.active_tab() else {
         return false;
     };
-    let bytes = keys::encode_key(&event.key, event.mods, tab.view.terminal());
+    let terminal = if let Some(quick) = &s.quick {
+        quick.pane.view.terminal()
+    } else if let Some(pane) = tab.focused_pane() {
+        pane.view.terminal()
+    } else {
+        return false;
+    };
+    let bytes = keys::encode_key(&event.key, event.mods, terminal);
     if bytes.is_empty() {
         return false;
     }
-    s.write_active(&bytes);
+    s.write_focused(&bytes);
     true
 }
 
 fn scene_demo(s: &mut State) {
-    let mut view = TerminalView::new(TERM_COLS, TERM_ROWS);
-    view.feed(DEMO_ANSI);
-    s.tabs = vec![Tab {
-        title: "demo".to_owned(),
-        view,
-        pty: None,
-    }];
-    s.active = 0;
-    s.spawn_shell = false;
-    s.status = "demo scene · 80x24 · Rune UI · rustty-vt".to_owned();
+    view::seed_demo(s);
+}
+
+fn scene_split(s: &mut State) {
+    view::scene_split(s);
+}
+
+fn scene_palette(s: &mut State) {
+    view::scene_palette(s);
+}
+
+fn scene_settings(s: &mut State) {
+    view::scene_settings(s);
+}
+
+fn scene_quick(s: &mut State) {
+    view::scene_quick(s);
 }
 
 fn headless_invocation() -> bool {
@@ -406,25 +209,34 @@ fn headless_invocation() -> bool {
 pub fn run() {
     let spawn_shell = !headless_invocation();
     let spec = AppSpec {
-        scenes: &[("demo", scene_demo)],
+        scenes: &[
+            ("demo", scene_demo),
+            ("split", scene_split),
+            ("palette", scene_palette),
+            ("settings", scene_settings),
+            ("quick", scene_quick),
+        ],
         setup: Some(setup),
         poll: Some(poll),
         on_key: Some(on_key),
-        ..AppSpec::new("Rustty on Rune", (960.0, 640.0), || State::new(false), view)
+        ..AppSpec::new(
+            "Rustty on Rune",
+            (960.0, 640.0),
+            || State::new(false),
+            view::view,
+        )
     };
     rune::App::new_with(spec, move || State::new(spawn_shell)).run();
 }
 
 /// Build the deterministic demo state for tests.
 pub fn demo_state() -> State {
-    let mut state = State::new(false);
-    scene_demo(&mut state);
-    state
+    state::demo_state()
 }
 
 /// Expose the view for headless runtime tests.
 pub fn view_fn(s: &State, cx: &mut Cx<State>) -> El {
-    view(s, cx)
+    view::view(s, cx)
 }
 
 #[cfg(test)]
@@ -435,7 +247,8 @@ mod tests {
     #[test]
     fn demo_scene_has_expected_content() {
         let state = demo_state();
-        let snap = state.active_snapshot().unwrap();
+        let tab = state.active_tab().unwrap();
+        let snap = tab.panes.values().next().unwrap().view.snapshot();
         assert_eq!(snap.rows_count, 24);
         assert_eq!(snap.cols_count, 80);
         assert!(snap.rows[0].text.starts_with("rustty on rune"));
@@ -455,6 +268,79 @@ mod tests {
         assert!(rt.find("tab-0").is_some());
         assert!(rt.find("terminal-surface").is_some());
         assert!(rt.find("terminal-cursor").is_some());
+    }
+
+    #[test]
+    fn split_scene_renders_two_panes() {
+        let mut state = State::new(false);
+        view::scene_split(&mut state);
+        assert_eq!(state.active_tab().unwrap().panes.len(), 2);
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut rt = Runtime::new(state, view_fn, (960.0, 640.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("pane-1").is_some());
+        assert!(rt.find("pane-2").is_some());
+    }
+
+    #[test]
+    fn palette_scene_renders_overlay() {
+        let mut state = State::new(false);
+        view::scene_palette(&mut state);
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut rt = Runtime::new(state, view_fn, (960.0, 640.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("palette-panel").is_some());
+        assert!(rt.find("palette-query").is_some());
+    }
+
+    #[test]
+    fn settings_and_quick_scenes_render() {
+        let env = Env {
+            system_dark: true,
+            scale: 1.0,
+        };
+        let mut state = State::new(false);
+        view::scene_settings(&mut state);
+        let mut rt = Runtime::new(state, view_fn, (960.0, 640.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("settings-panel").is_some());
+        assert!(rt.find("settings-shell").is_some());
+
+        let mut state = State::new(false);
+        view::scene_quick(&mut state);
+        let mut rt = Runtime::new(state, view_fn, (960.0, 640.0), env);
+        rt.frame(0.0);
+        assert!(rt.find("quick-terminal").is_some());
+    }
+
+    #[test]
+    fn shortcut_char_recognizes_shifted_primary_chords() {
+        let mods = rune::Mods {
+            cmd: true,
+            shift: true,
+            ..rune::Mods::NONE
+        };
+        let ev = KeyEvent {
+            key: Key::Command('p'),
+            mods,
+        };
+        assert_eq!(shortcut_char(&ev), Some('p'));
+        let ev = KeyEvent {
+            key: Key::Text("T".into()),
+            mods,
+        };
+        assert_eq!(shortcut_char(&ev), Some('t'));
+        let plain = KeyEvent {
+            key: Key::Text("t".into()),
+            mods: rune::Mods::NONE,
+        };
+        assert_eq!(shortcut_char(&plain), None);
     }
 
     #[test]

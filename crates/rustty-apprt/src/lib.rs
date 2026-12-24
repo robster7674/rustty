@@ -214,6 +214,7 @@ fn zig_runtime(rt: rustty_build_config::Runtime) -> &'static str {
     match rt {
         rustty_build_config::Runtime::None => ".none",
         rustty_build_config::Runtime::Gtk => ".gtk",
+        rustty_build_config::Runtime::Rune => ".rune",
     }
 }
 
@@ -736,6 +737,7 @@ mod bootstrap_tests {
         use rustty_build_config::{font, renderer, Runtime};
         assert_eq!(".none", zig_runtime(Runtime::None));
         assert_eq!(".gtk", zig_runtime(Runtime::Gtk));
+        assert_eq!(".rune", zig_runtime(Runtime::Rune));
         assert_eq!(
             ".freetype_windows",
             zig_font_backend(font::Backend::FreetypeWindows)

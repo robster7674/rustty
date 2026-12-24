@@ -12,7 +12,7 @@
 //! `gtk_runtime_leaf_is_reachable` is a non-display compile-gate (normal gate);
 //! `rustty_gtk_launch_and_quit` boots real GTK and is `#[ignore]`d out of the
 //! headless default gate.
-#![cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))]
+#![cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk", not(feature = "rune")))]
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
