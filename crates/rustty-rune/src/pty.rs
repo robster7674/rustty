@@ -218,7 +218,7 @@ mod win {
     /// Windows PTY backed by ConPTY through `portable-pty`.
     pub struct PtySession {
         master: Box<dyn MasterPty + Send>,
-        writer: Mutex<Box<dyn Write + Send>>,
+        writer: Arc<Mutex<Box<dyn Write + Send>>>,
         child: Mutex<Box<dyn Child + Send + Sync>>,
         incoming: Arc<Mutex<Vec<u8>>>,
     }
@@ -286,12 +286,14 @@ mod win {
                 .master
                 .try_clone_reader()
                 .map_err(|e| format!("ConPTY reader failed: {e}"))?;
-            let writer = pair
-                .master
-                .take_writer()
-                .map_err(|e| format!("ConPTY writer failed: {e}"))?;
+            let writer = Arc::new(Mutex::new(
+                pair.master
+                    .take_writer()
+                    .map_err(|e| format!("ConPTY writer failed: {e}"))?,
+            ));
             let incoming = Arc::new(Mutex::new(Vec::new()));
             let reader_buf = Arc::clone(&incoming);
+            let reader_writer = Arc::clone(&writer);
             let reader_wake = wake;
             std::thread::Builder::new()
                 .name("rustty-rune-conpty".to_owned())
@@ -305,6 +307,14 @@ mod win {
                                     let mut guard =
                                         reader_buf.lock().unwrap_or_else(|e| e.into_inner());
                                     guard.extend_from_slice(&buf[..n]);
+                                }
+                                // ConPTY opens with a cursor-position query (DSR 6n)
+                                // and waits for a reply before running the child.
+                                if buf[..n].windows(4).any(|w| w == b"\x1b[6n") {
+                                    let mut writer =
+                                        reader_writer.lock().unwrap_or_else(|e| e.into_inner());
+                                    let _ = writer.write_all(b"\x1b[1;1R");
+                                    let _ = writer.flush();
                                 }
                                 if let Some(wake) = &reader_wake {
                                     wake();
@@ -321,7 +331,7 @@ mod win {
                 .map_err(|e| format!("spawn reader thread failed: {e}"))?;
             Ok(PtySession {
                 master: pair.master,
-                writer: Mutex::new(writer),
+                writer,
                 child: Mutex::new(child),
                 incoming,
             })
