@@ -1,0 +1,21 @@
+[package]
+name = "rustty-rune"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rustty-rune"
+path = "src/main.rs"
+
+[dependencies]
+rune = { workspace = true }
+rustty-vt = { workspace = true }
+rustty-os = { workspace = true }
+libc = "0.2"

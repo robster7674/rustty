@@ -1,6 +1,7 @@
 # Pinned toolchain for the rustty port.
-# Captured from the installed `rustc --version`: 1.93.1 (01f6ddf75 2026-02-11).
+# Rune (the cross-platform UI layer used by crates/rustty-rune) requires the
+# Rust 1.99 manifest resolver; rustty's own crates remain compatible with 1.93.
 [toolchain]
-channel = "1.93.1"
+channel = "1.99.1"
 components = ["rustfmt", "clippy", "rust-analyzer"]
 profile = "default"
