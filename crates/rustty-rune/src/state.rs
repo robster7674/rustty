@@ -708,6 +708,32 @@ impl State {
 
     /// Start PTYs for the initial tab (and quick terminal if present) once the
     /// Rune waker is available.
+    /// Apply user configuration (font size and default shell command) loaded
+    /// from the existing rustty/Ghostty config files.
+    pub fn apply_config(&mut self, cfg: &rustty_config::Config) {
+        if cfg.font_size.is_finite() && cfg.font_size > 0.0 {
+            self.settings.font_size = cfg.font_size.clamp(9.0, 24.0);
+        }
+        if let Some(command) = &cfg.command {
+            let shell = match command {
+                rustty_config::Command::Shell(bytes) => {
+                    String::from_utf8_lossy(bytes).trim().to_owned()
+                }
+                rustty_config::Command::Direct(argv) => argv
+                    .first()
+                    .map(|b| String::from_utf8_lossy(b).trim().to_owned())
+                    .unwrap_or_default(),
+            };
+            if !shell.is_empty() {
+                self.settings.shell = TextEdit::new(shell);
+            }
+        }
+        self.status = format!(
+            "config applied · {:.0} pt · {}",
+            self.settings.font_size, self.settings.shell.text
+        );
+    }
+
     pub fn start_shells(&mut self) {
         if !self.spawn_shell {
             return;
@@ -770,6 +796,17 @@ mod tests {
         let font = filtered_actions("font");
         assert_eq!(font.len(), 3);
         assert!(filtered_actions("no-such-action").is_empty());
+    }
+
+    #[test]
+    fn apply_config_sets_font_size_and_shell() {
+        let mut state = State::new(false);
+        let mut cfg = rustty_config::Config::default_config();
+        cfg.font_size = 17.0;
+        cfg.command = Some(rustty_config::Command::Shell(b"/bin/zsh".to_vec()));
+        state.apply_config(&cfg);
+        assert_eq!(state.settings.font_size, 17.0);
+        assert_eq!(state.settings.shell.text, "/bin/zsh");
     }
 
     #[test]

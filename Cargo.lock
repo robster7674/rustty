@@ -2487,6 +2487,7 @@ dependencies = [
  "libc",
  "portable-pty",
  "rune",
+ "rustty-config",
  "rustty-os",
  "rustty-vt",
 ]

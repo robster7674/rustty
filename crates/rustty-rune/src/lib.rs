@@ -206,6 +206,57 @@ fn headless_invocation() -> bool {
     })
 }
 
+fn load_user_config() -> Option<rustty_config::Config> {
+    let mut cfg = rustty_config::Config::default_config();
+    let _ = cfg.load_default_files();
+    let _ = cfg.load_recursive_files();
+    cfg.finalize().ok()?;
+    Some(cfg)
+}
+
+fn menu_items() -> Vec<rune::MenuItem<State>> {
+    use rune::MenuItem;
+    use state::ActionKind as A;
+
+    let action = |title: &str, id: &str, menu: &str, kind: A| {
+        MenuItem::with_action(title, move |s: &mut State, tx: &mut Tx| {
+            s.apply_action(kind, tx);
+        })
+        .id(id)
+        .menu(menu)
+    };
+
+    vec![
+        action("New Tab", "tab.new", "File", A::NewTab),
+        action("Close Pane or Tab", "pane.close", "File", A::ClosePane),
+        MenuItem::<State>::separator().menu("File"),
+        MenuItem::with_action("Command Palette", |s: &mut State, _tx: &mut Tx| {
+            s.open_palette();
+        })
+        .id("palette.open")
+        .menu("File"),
+        action("Settings", "settings.open", "File", A::ToggleSettings),
+        MenuItem::<State>::separator().menu("File"),
+        action("Quit Rustty", "app.quit", "File", A::Quit),
+        action("Split Right", "pane.split-right", "View", A::SplitRight),
+        action("Split Down", "pane.split-down", "View", A::SplitDown),
+        action("Focus Next Pane", "pane.next", "View", A::NextPane),
+        action("Focus Previous Pane", "pane.prev", "View", A::PrevPane),
+        MenuItem::<State>::separator().menu("View"),
+        action(
+            "Toggle Quick Terminal",
+            "quick.toggle",
+            "View",
+            A::ToggleQuickTerminal,
+        ),
+        MenuItem::<State>::separator().menu("View"),
+        action("Increase Font Size", "font.bigger", "View", A::FontBigger),
+        action("Decrease Font Size", "font.smaller", "View", A::FontSmaller),
+        action("Reset Font Size", "font.reset", "View", A::FontReset),
+        action("About Rustty on Rune", "about.show", "Help", A::About),
+    ]
+}
+
 pub fn run() {
     let spawn_shell = !headless_invocation();
     let spec = AppSpec {
@@ -226,7 +277,22 @@ pub fn run() {
             view::view,
         )
     };
-    rune::App::new_with(spec, move || State::new(spawn_shell)).run();
+    let mut app = rune::App::new_with(spec, move || {
+        let mut state = State::new(spawn_shell);
+        if spawn_shell {
+            if let Some(cfg) = load_user_config() {
+                state.apply_config(&cfg);
+            }
+        }
+        state
+    });
+    if spawn_shell {
+        app = app.app_menu_title("Rustty");
+        for item in menu_items() {
+            app = app.menu_item(item);
+        }
+    }
+    app.run();
 }
 
 /// Build the deterministic demo state for tests.
