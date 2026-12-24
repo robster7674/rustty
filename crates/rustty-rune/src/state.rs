@@ -371,6 +371,8 @@ pub struct State {
     pub about_open: bool,
     pub quick: Option<QuickTerminal>,
     pub pending_commit: bool,
+    pub app_focused: bool,
+    pub secure_input: bool,
 }
 
 impl State {
@@ -397,6 +399,8 @@ impl State {
             about_open: false,
             quick: None,
             pending_commit: false,
+            app_focused: true,
+            secure_input: false,
         };
         state.push_tab(None);
         state
@@ -408,14 +412,14 @@ impl State {
         id
     }
 
-    fn spawn_pty(&self, cols: u16, rows: u16) -> Option<PtySession> {
+    fn spawn_pty(&self, cols: u16, rows: u16, cwd: Option<&str>) -> Option<PtySession> {
         if !self.spawn_shell {
             return None;
         }
         let waker = self.waker.clone()?;
         let shell = self.settings.shell.text.trim();
         let shell = if shell.is_empty() { None } else { Some(shell) };
-        match PtySession::spawn(rows, cols, shell, Some(waker)) {
+        match PtySession::spawn(rows, cols, shell, cwd, Some(waker)) {
             Ok(pty) => Some(pty),
             Err(err) => {
                 eprintln!("rustty-rune: shell spawn failed: {err}");
@@ -425,6 +429,10 @@ impl State {
     }
 
     fn create_pane(&mut self, cols: u16, rows: u16) -> Pane {
+        self.create_pane_with_cwd(cols, rows, None)
+    }
+
+    fn create_pane_with_cwd(&mut self, cols: u16, rows: u16, cwd: Option<&str>) -> Pane {
         let mut view =
             TerminalView::new_with_scrollback(cols, rows, self.settings.scrollback_limit_bytes);
         view.set_default_colors(
@@ -432,24 +440,15 @@ impl State {
             self.settings.background,
             self.settings.cursor,
         );
-        let pty = self.spawn_pty(cols, rows);
+        let pty = self.spawn_pty(cols, rows, cwd);
         Pane { view, pty }
     }
 
-    fn push_tab(&mut self, shell: Option<&str>) -> usize {
-        // shell override is only used before settings are populated (tests).
+    fn push_tab(&mut self, cwd: Option<String>) -> usize {
         let id = self.alloc_pane_id();
-        let view = TerminalView::new(80, 24);
-        let pty = if self.spawn_shell {
-            match self.waker.clone() {
-                Some(waker) => PtySession::spawn(24, 80, shell, Some(waker)).ok(),
-                None => None,
-            }
-        } else {
-            None
-        };
+        let pane = self.create_pane_with_cwd(80, 24, cwd.as_deref());
         let mut panes = HashMap::new();
-        panes.insert(id, Pane { view, pty });
+        panes.insert(id, pane);
         let tab = Tab {
             title: format!("Terminal {}", self.next_id),
             layout: PaneLayout::Leaf(id),
@@ -482,8 +481,12 @@ impl State {
     }
 
     pub fn new_tab(&mut self) {
+        self.new_tab_with_cwd(None);
+    }
+
+    pub fn new_tab_with_cwd(&mut self, cwd: Option<String>) {
         let id = self.alloc_pane_id();
-        let pane = self.create_pane(80, 24);
+        let pane = self.create_pane_with_cwd(80, 24, cwd.as_deref());
         let mut panes = HashMap::new();
         panes.insert(id, pane);
         self.tabs.push(Tab {
@@ -495,6 +498,193 @@ impl State {
         self.next_id += 1;
         self.active = self.tabs.len() - 1;
         self.status = "new tab".to_owned();
+    }
+
+    /// Open files/directories as new tabs; files open at their parent directory
+    /// (the Services "/ Finder "Open With" shim).
+    pub fn open_paths(&mut self, paths: &[std::path::PathBuf]) -> bool {
+        let mut opened = false;
+        for path in paths {
+            let dir = if path.is_dir() {
+                path.clone()
+            } else if let Some(parent) = path.parent() {
+                parent.to_path_buf()
+            } else {
+                path.clone()
+            };
+            let cwd = dir.to_string_lossy().into_owned();
+            self.new_tab_with_cwd(Some(cwd));
+            opened = true;
+        }
+        if opened {
+            self.status = format!("opened {} path(s)", paths.len());
+        }
+        opened
+    }
+
+    /// Handle a \`rustty://\` automation URL (Shortcuts/App Intents/AppleScript
+    /// \`open location\` shim). Returns true when the URL matched a command.
+    pub fn handle_open_url(&mut self, url: &str, tx: &mut Tx) -> bool {
+        let rest = url
+            .strip_prefix("rustty://")
+            .or_else(|| url.strip_prefix("rustty-rune://"))
+            .or_else(|| url.strip_prefix("rustty:"))
+            .unwrap_or(url);
+        let (target, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let target = target
+            .trim_matches('/')
+            .split('/')
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let param = |name: &str| -> Option<String> {
+            query.split('&').find_map(|pair| {
+                let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+                k.eq_ignore_ascii_case(name)
+                    .then(|| crate::platform::url_decode(v))
+            })
+        };
+        match target.as_str() {
+            "new-tab" | "new-window" => {
+                self.new_tab();
+                true
+            }
+            "split-right" | "split" => {
+                let down = target == "split"
+                    && param("dir")
+                        .map(|d| {
+                            d.eq_ignore_ascii_case("down") || d.eq_ignore_ascii_case("vertical")
+                        })
+                        .unwrap_or(false);
+                if down {
+                    self.split_focused(SplitDir::Vertical);
+                } else {
+                    self.split_focused(SplitDir::Horizontal);
+                }
+                true
+            }
+            "split-down" => {
+                self.split_focused(SplitDir::Vertical);
+                true
+            }
+            "close-pane" | "close-tab" => {
+                self.close_focused_pane();
+                true
+            }
+            "next-pane" => {
+                self.next_pane(1);
+                true
+            }
+            "prev-pane" => {
+                self.next_pane(-1);
+                true
+            }
+            "command-palette" | "palette" => {
+                self.open_palette();
+                true
+            }
+            "settings" => {
+                self.palette = None;
+                self.about_open = false;
+                self.settings_open = true;
+                self.status = "settings".to_owned();
+                true
+            }
+            "about" => {
+                self.toggle_about();
+                true
+            }
+            "quick-terminal" | "toggle-quick-terminal" => {
+                self.toggle_quick();
+                true
+            }
+            "input" | "input-text" | "send-text" => {
+                if let Some(text) = param("text") {
+                    self.write_focused(text.as_bytes());
+                    true
+                } else {
+                    false
+                }
+            }
+            "open" => {
+                if let Some(path) = param("path") {
+                    self.open_paths(&[std::path::PathBuf::from(path)])
+                } else {
+                    false
+                }
+            }
+            "perform-action" | "action" => {
+                let id = param("id").or_else(|| param("action"));
+                let Some(id) = id else { return false };
+                let lower = id.to_ascii_lowercase();
+                if let Some(action) = ACTIONS
+                    .iter()
+                    .find(|a| a.id.eq_ignore_ascii_case(&id) || a.label.eq_ignore_ascii_case(&id))
+                {
+                    self.apply_action(action.kind, tx);
+                    true
+                } else if lower == "new-tab" {
+                    self.apply_action(ActionKind::NewTab, tx);
+                    true
+                } else if lower == "settings" {
+                    self.apply_action(ActionKind::ToggleSettings, tx);
+                    true
+                } else {
+                    false
+                }
+            }
+            "quit" => {
+                tx.quit();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Services-like clipboard action: open file URLs or a path from the
+    /// clipboard as a new tab.
+    pub fn open_clipboard_in_tab(&mut self, tx: &mut Tx) {
+        tx.read_clipboard(|s: &mut State, content, _tx: &mut Tx| {
+            let mut paths: Vec<std::path::PathBuf> = content.files().to_vec();
+            if paths.is_empty() {
+                let text = content.text().trim();
+                if !text.is_empty() {
+                    let decoded = text
+                        .strip_prefix("file://")
+                        .map(crate::platform::url_decode)
+                        .unwrap_or_else(|| text.to_owned());
+                    for line in decoded.lines() {
+                        let line = line.trim();
+                        if !line.is_empty() {
+                            paths.push(std::path::PathBuf::from(line));
+                        }
+                    }
+                }
+            }
+            if paths.is_empty() {
+                s.status = "clipboard has no file or path".to_owned();
+            } else {
+                s.open_paths(&paths);
+            }
+        });
+    }
+
+    /// Sync macOS secure keyboard input with the focused pane's password-input
+    /// flag and window focus.
+    pub fn sync_secure_input(&mut self) {
+        let password = if let Some(quick) = &self.quick {
+            quick.pane.view.snapshot().cursor.password_input
+        } else if let Some(tab) = self.active_tab() {
+            tab.focused_pane()
+                .map(|pane| pane.view.snapshot().cursor.password_input)
+                .unwrap_or(false)
+        } else {
+            false
+        };
+        let desired = self.app_focused && password;
+        if desired != self.secure_input && crate::platform::set_secure_input(desired) {
+            self.secure_input = desired;
+        }
     }
 
     pub fn close_tab(&mut self, index: usize) {
@@ -530,9 +720,9 @@ impl State {
         // Spawn the PTY at the parent's size; Tab::split then resizes both
         // panes (which also resizes the PTY through TIOCSWINSZ).
         let pty = if self.spawn_shell {
-            self.waker
-                .clone()
-                .and_then(|waker| PtySession::spawn(rows, cols, shell.as_deref(), Some(waker)).ok())
+            self.waker.clone().and_then(|waker| {
+                PtySession::spawn(rows, cols, shell.as_deref(), None, Some(waker)).ok()
+            })
         } else {
             None
         };
@@ -786,7 +976,7 @@ impl State {
             for pane in tab.panes.values_mut() {
                 if pane.pty.is_none() {
                     let (cols, rows) = pane.view.size();
-                    pane.pty = PtySession::spawn(rows, cols, shell, Some(waker.clone())).ok();
+                    pane.pty = PtySession::spawn(rows, cols, shell, None, Some(waker.clone())).ok();
                 }
             }
         }
@@ -810,7 +1000,20 @@ impl State {
             self.pending_commit = false;
             changed = true;
         }
+        let was_secure = self.secure_input;
+        self.sync_secure_input();
+        if self.secure_input != was_secure {
+            changed = true;
+        }
         changed
+    }
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        if self.secure_input {
+            let _ = crate::platform::set_secure_input(false);
+        }
     }
 }
 
@@ -859,6 +1062,19 @@ mod tests {
             Some(crate::terminal::Rgb::new(4, 5, 6))
         );
         assert_eq!(state.settings.scrollback_limit_bytes, Some(1_048_576));
+    }
+
+    #[test]
+    fn open_paths_opens_tabs_and_secure_input_defaults_off() {
+        let mut state = State::new(false);
+        let dir = std::env::temp_dir();
+        assert!(state.open_paths(&[dir]));
+        assert_eq!(state.tabs.len(), 2);
+        state.sync_secure_input();
+        assert!(!state.secure_input);
+        state.app_focused = false;
+        state.sync_secure_input();
+        assert!(!state.secure_input);
     }
 
     #[test]

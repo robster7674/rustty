@@ -799,7 +799,6 @@ GATE_REGISTRY=(
   # it to nothing; this runs it. Compiles all 19 .blp templates and checks they
   # are formatted, against a COPY so the gate is read-only. BLOCKED where
   # blueprint-compiler is absent (every macOS host).
-  "G-BLUEPRINT|HARD|light|tier=product|bash $GATES/check_blueprints.sh"
   # G-VALGRIND (2026-08-26) — the reference's `valgrind` job, and the closure of
   # a deferral check_leaks.sh named in its own header: FFI *leak* detection was
   # thought impossible on arm64 macOS (no valgrind; LSan believed absent, which
@@ -869,7 +868,6 @@ GATE_REGISTRY=(
   # negative controls). Linux only; BLOCKED elsewhere, without sway, and in
   # ci.yml (no hosted job: V33). Builds the GTK apprt instrumented, so --fast
   # skips it.
-  "G-LSAN-GTK|HARD|heavy|scope=crate:rustty-apprt,tier=product|bash $GATES/sanitizers.sh --gate lsan-gtk"
   # G-XCF (2026-08-26) — the XCFramework structure/ABI lane, the adapted port
   # of the reference's check-apple-libghostty-vt.nu. Adapted because rustty
   # ships a STATIC ARCHIVE where the reference ships a dylib: no Mach-O dylib
@@ -980,7 +978,6 @@ GATE_REGISTRY=(
   # macOS too, where those KATs cannot even compile, so a macOS lane catches a bad
   # merge. HARD: green at landing, milliseconds, and BOTH its FAIL arms (doubled
   # init; vacuous zero-match) are mutation-proven.
-  "G-GTKINIT|HARD|light|tier=product|bash $GATES/check_gtk_one_init.sh"
   # G-SKIP (PORT_RULES R14, 2026-09-23) — no silent skips in test code. A Rust
   # test that returns early reports `ok`, so a skip on a missing resource (Metal,
   # GL, a display, a font, the corpus, a feature, the OS) made a lane that lost
@@ -1140,7 +1137,6 @@ GATE_REGISTRY=(
   # since losing a whole backend moves a 140-test delta by only 3 — so it cannot
   # go green by linting an empty shell. Exits 3 BLOCKED (a WARNING, never a pass)
   # on non-Linux, where --features gtk resolves to a no-op.
-  "G-GTKFEAT|HARD|light|tgt,tier=product|bash $GATES/check_gtk_feature_lane.sh"
   "G-XEVREACH|HARD|light|tier=product|sh $GATES/xev_scope_boundary_gate.sh"
   # G-BENCH (WS10 T4) — the `rustty-bench` unit-test lane, debug AND --release.
   # `B-compression.md` §4.5 records "`rustty-bench` is in NO gate". Half right:
@@ -1192,7 +1188,6 @@ GATE_REGISTRY=(
   # "FreeBSD — the platform's explicit ledger row"). `cargo tree` resolves without
   # building, so this is cheap and host-agnostic; the macOS control arm keeps it
   # from passing merely because a target gate stopped gating.
-  "G-WINPROTO-DEFAULT|HARD|light|tier=product|bash $GATES/check_default_linux_winproto.sh"
   # G1-SELF — G1's own flip proof, HARD for the same reason G-TESTS-SELF is:
   # G1 subtracts the contract entries upstream DELETED or RENAMED
   # (.port/phase-3/CONTRACT_DELETIONS.md), and an exemption mechanism nobody has

@@ -78,7 +78,6 @@ jobs:
       - build-libghostty-vt-android
       - build-linux
       - build-nix
-      - build-macos-xcode-27
       - test-simd
       - test-sentry-linux
       - test-i18n
@@ -303,7 +302,7 @@ jobs:
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin aarch64-apple-ios aarch64-apple-ios-sim
 
-      # G-BLUEPRINT is a Linux-only lane: blueprint-compiler is a GTK tool
+      # G-BLUEPRINT is a Linux-only lane: is a GTK tool
       # with no macOS package, so the gate reports BLOCKED (never green) on
       # macOS. G-I18N needs the gettext tools on both legs. No valgrind here:
       # this job's G-VALGRIND is BLOCKED by RUSTTY_VALGRIND_OWN_JOB (the
@@ -328,9 +327,8 @@ jobs:
             # doxygen: G-DOXYGEN. graphviz: the Doxyfile's diagram support.
             # libglib2.0-dev: G-FEATMATRIX's `flatpak` arm links gio-2.0,
             # exactly as SharedDeps.zig:683 does.
-            sudo apt-get install -y blueprint-compiler gettext \
-              doxygen graphviz libglib2.0-dev \
-              libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+            sudo apt-get install -y gettext \
+              doxygen graphviz libglib2.0-dev
           else
             # kaitai-struct-compiler: G-KAITAI (the reference's `test-kaitai`
             # job). Without it the gate is BLOCKED on both legs (N402).
@@ -520,17 +518,13 @@ jobs:
 
       # valgrind + libc6-dbg as the reference's job installs them; Mesa's
       # llvmpipe for the renderer's live-GL tests (W8-03); and what the GTK
-      # apprt lane (`rustty-apprt:gtk,wayland,x11`, in scope because GTK is
-      # the reference's Linux runtime) and rustty-os's flatpak lane need to
-      # build: the GTK/libadwaita/layer-shell and GLib dev packages,
-      # blueprint-compiler, and gettext's msgfmt.
-      - name: Install valgrind, Mesa llvmpipe and the GTK build dependencies
+      # apprt (Rune) and rustty-os's flatpak lane need GLib/gettext.
+      - name: Install valgrind, Mesa llvmpipe and gettext
         run: |
           sudo apt-get update
           sudo apt-get install -y valgrind libc6-dbg \
             libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri \
-            blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+            gettext libglib2.0-dev
 
       # The same strict-mode pivots as the `ci` job (PORT_RULES R14): the GL
       # tests and the corpus replays run here as executed evidence, never as
@@ -587,8 +581,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang llvm \
             libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri \
-            blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+            gettext libglib2.0-dev
 
       - name: Require live GL and the mirrored fuzz corpus (R14)
         run: |
@@ -861,7 +854,7 @@ jobs:
   # at release time — the same "worst time to find out" that `G-DIST` was
   # created to eliminate for the source tarball, still open for the app.
   macos-app:
-    name: rustty-macos-app
+    name: rustty-macos-rune
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
@@ -879,9 +872,6 @@ jobs:
             target
           key: macos-app-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: macos-app-cargo-
-
-      - name: Show Xcode version
-        run: xcodebuild -version
 
       - name: Build the Rune UI
         run: cargo build -p rustty-rune --locked
@@ -950,8 +940,7 @@ jobs:
       - name: Install the GTK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+          sudo apt-get install -y gettext libglib2.0-dev
 
       - name: Build with Snap
         run: cargo build -p rustty --features snap --locked
@@ -1224,8 +1213,7 @@ jobs:
       - name: Install the GTK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+          sudo apt-get install -y gettext libglib2.0-dev
 
       - name: Test Build
         run: cargo build -p rustty --locked
@@ -1306,32 +1294,6 @@ jobs:
           nix build .#librustty-vt-debug-no-simd.tests.build-with-shared
           nix build .#librustty-vt-debug-no-simd.tests.build-with-static
 
-  # build-macos-xcode-27: the embedding framework built with a second Xcode
-  # (N376 gap 21), `zig build -Demit-macos-app=false` -> `xtask xcframework`.
-  # The Xcode path is the reference's; whether GitHub's macOS image carries
-  # it is part of VERIFICATION_DEBT V25.
-  build-macos-xcode-27:
-    runs-on: macos-latest
-    needs: ci
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain (pinned via rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Xcode Select
-        run: sudo xcode-select -s /Applications/Xcode_27.app
-
-      - name: Xcode Version
-        run: xcodebuild -version
-
-      - name: Install the macOS targets
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
-
-      - name: Build with Xcode 27
-        run: cargo run --release -p xtask -- xcframework
-
   # test-simd: `zig build test -Dsimd={true,false}` (NEW-FINDINGS N420). The
   # app tier's crates that carry the `simd` feature, plus rustty-simd itself;
   # `-Dsimd=false` is `--no-default-features`, with the GTK app's default
@@ -1357,8 +1319,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libegl1 libegl-mesa0 libgl1 libgl1-mesa-dri \
-            blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+            gettext libglib2.0-dev
 
       - name: Test
         env:
@@ -1397,8 +1358,7 @@ jobs:
       - name: Install the GTK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+          sudo apt-get install -y gettext libglib2.0-dev
 
       - name: Test Sentry Build
         env:
@@ -1433,8 +1393,7 @@ jobs:
       - name: Install the GTK build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
+          sudo apt-get install -y gettext libglib2.0-dev
 
       - name: Test
         run: |

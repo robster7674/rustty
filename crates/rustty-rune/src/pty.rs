@@ -31,6 +31,7 @@ mod imp {
             rows: u16,
             cols: u16,
             shell_override: Option<&str>,
+            cwd: Option<&str>,
             wake: Option<Waker>,
         ) -> Result<PtySession, String> {
             let shell = shell_override
@@ -38,7 +39,7 @@ mod imp {
                 .or_else(|| std::env::var("SHELL").ok())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "/bin/sh".to_owned());
-            Self::spawn_program(&shell, &[&shell], rows, cols, wake)
+            Self::spawn_program(&shell, &[&shell], rows, cols, cwd, wake)
         }
 
         pub fn spawn_command(
@@ -51,7 +52,7 @@ mod imp {
             let mut argv = Vec::with_capacity(args.len() + 1);
             argv.push(program);
             argv.extend_from_slice(args);
-            Self::spawn_program(program, &argv, rows, cols, wake)
+            Self::spawn_program(program, &argv, rows, cols, None, wake)
         }
 
         fn spawn_program(
@@ -59,6 +60,7 @@ mod imp {
             argv: &[&str],
             rows: u16,
             cols: u16,
+            cwd: Option<&str>,
             wake: Option<Waker>,
         ) -> Result<PtySession, String> {
             let pty = Pty::open(winsize {
@@ -79,6 +81,10 @@ mod imp {
             let term_val = CString::new("xterm-256color").unwrap();
             let color_c = CString::new("COLORTERM").unwrap();
             let color_val = CString::new("truecolor").unwrap();
+            let cwd_c = match cwd {
+                Some(dir) => Some(CString::new(dir).map_err(|_| "cwd contains NUL".to_owned())?),
+                None => None,
+            };
             let mut argv_ptrs: Vec<*const libc::c_char> =
                 args_c.iter().map(|a| a.as_ptr()).collect();
             argv_ptrs.push(std::ptr::null());
@@ -105,6 +111,9 @@ mod imp {
                     let _ = pty.childPreExec();
                     libc::setenv(term_c.as_ptr(), term_val.as_ptr(), 1);
                     libc::setenv(color_c.as_ptr(), color_val.as_ptr(), 1);
+                    if let Some(dir) = &cwd_c {
+                        let _ = libc::chdir(dir.as_ptr());
+                    }
                     libc::execvp(program_c.as_ptr(), argv_ptrs.as_ptr());
                     libc::_exit(127);
                 }
@@ -219,6 +228,7 @@ mod win {
             rows: u16,
             cols: u16,
             shell_override: Option<&str>,
+            cwd: Option<&str>,
             wake: Option<Waker>,
         ) -> Result<PtySession, String> {
             let shell = shell_override
@@ -226,7 +236,7 @@ mod win {
                 .or_else(|| std::env::var("COMSPEC").ok())
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "cmd.exe".to_owned());
-            Self::spawn_program(&shell, &[&shell], rows, cols, wake)
+            Self::spawn_program(&shell, &[&shell], rows, cols, cwd, wake)
         }
 
         pub fn spawn_command(
@@ -239,7 +249,7 @@ mod win {
             let mut argv = Vec::with_capacity(args.len() + 1);
             argv.push(program);
             argv.extend_from_slice(args);
-            Self::spawn_program(program, &argv, rows, cols, wake)
+            Self::spawn_program(program, &argv, rows, cols, None, wake)
         }
 
         fn spawn_program(
@@ -247,6 +257,7 @@ mod win {
             argv: &[&str],
             rows: u16,
             cols: u16,
+            cwd: Option<&str>,
             wake: Option<Waker>,
         ) -> Result<PtySession, String> {
             let pair = native_pty_system()
@@ -260,6 +271,9 @@ mod win {
             let mut cmd = CommandBuilder::new(program);
             for arg in argv.iter().skip(1) {
                 cmd.arg(arg);
+            }
+            if let Some(dir) = cwd {
+                cmd.cwd(dir);
             }
             cmd.env("TERM", "xterm-256color");
             cmd.env("COLORTERM", "truecolor");
@@ -353,6 +367,7 @@ mod imp {
             _rows: u16,
             _cols: u16,
             _shell_override: Option<&str>,
+            _cwd: Option<&str>,
             _wake: Option<Waker>,
         ) -> Result<PtySession, String> {
             Err("PTY spawning is not supported on this platform".to_owned())

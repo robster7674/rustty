@@ -47,6 +47,7 @@ pub struct CursorSnapshot {
     pub x: u16,
     pub y: u16,
     pub visible: bool,
+    pub password_input: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,11 +280,13 @@ impl TerminalView {
                 x: vp.x,
                 y: vp.y,
                 visible: true,
+                password_input: self.render.cursor.password_input,
             },
             _ => CursorSnapshot {
                 x: 0,
                 y: 0,
                 visible: false,
+                password_input: self.render.cursor.password_input,
             },
         };
 

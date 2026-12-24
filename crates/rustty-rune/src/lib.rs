@@ -5,6 +5,7 @@
 //! the deterministic scenes used for headless verification.
 
 pub mod keys;
+pub mod platform;
 pub mod pty;
 pub mod state;
 pub mod terminal;
@@ -30,6 +31,24 @@ fn shortcut_char(event: &KeyEvent) -> Option<char> {
         }
         _ => None,
     }
+}
+
+fn on_open_url_hook(s: &mut State, url: &str, tx: &mut Tx) {
+    s.handle_open_url(url, tx);
+}
+
+fn on_open_files_hook(s: &mut State, paths: &[std::path::PathBuf], _tx: &mut Tx) {
+    s.open_paths(paths);
+}
+
+fn on_reopen_hook(s: &mut State, _has_visible_windows: bool, _tx: &mut Tx) -> bool {
+    s.new_tab();
+    true
+}
+
+fn on_focus_hook(s: &mut State, focused: bool, _tx: &mut Tx) {
+    s.app_focused = focused;
+    s.sync_secure_input();
 }
 
 fn setup(s: &mut State, waker: Waker) {
@@ -235,6 +254,11 @@ fn menu_items() -> Vec<rune::MenuItem<State>> {
         })
         .id("palette.open")
         .menu("File"),
+        MenuItem::with_action("Open Clipboard in New Tab", |s: &mut State, tx: &mut Tx| {
+            s.open_clipboard_in_tab(tx);
+        })
+        .id("services.open-clipboard")
+        .menu("File"),
         action("Settings", "settings.open", "File", A::ToggleSettings),
         MenuItem::<State>::separator().menu("File"),
         action("Quit Rustty", "app.quit", "File", A::Quit),
@@ -286,6 +310,11 @@ pub fn run() {
         }
         state
     });
+    app = app
+        .on_open_url(on_open_url_hook)
+        .on_open_files(on_open_files_hook)
+        .on_reopen(on_reopen_hook)
+        .on_focus(on_focus_hook);
     if spawn_shell {
         app = app.app_menu_title("Rustty");
         for item in menu_items() {
