@@ -22,7 +22,7 @@ See [`docs/rune-ui/PRD.md`](../../docs/rune-ui/PRD.md) and [`docs/rune-ui/PLAN.m
 - Quick terminal (`Ctrl+Shift+` backtick): in-window terminal drawer with its own PTY.
 - Terminal: scrollback via wheel and `Shift+PageUp/PageDown`; selectable/copyable text (Rune selection group); paste via root paste handler; ANSI colours, bold/italic/underline/inverse/faint, wide characters, cursor.
 - Native desktop menus (File / View / Help) via Rune `MenuItem` in interactive runs.
-- Config integration: reads the existing rustty/Ghostty config files through `rustty-config` for `font-size` and `command` (shell for new tabs).
+- Config integration: reads the existing rustty/Ghostty config files through `rustty-config` for `font-size`, `command` (shell for new tabs), background/foreground/cursor colours and `scrollback-limit-bytes`.
 - Accessibility: roles/labels on tabs, toolbar buttons, panes, dialogs and selectable terminal rows.
 - Dynamic pane sizing via `on_drawn_layout_tx`; headless PNG snapshot and tree dump support from Rune.
 

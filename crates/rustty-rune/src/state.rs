@@ -214,6 +214,10 @@ pub struct QuickTerminal {
 pub struct Settings {
     pub font_size: f32,
     pub shell: TextEdit,
+    pub scrollback_limit_bytes: Option<usize>,
+    pub foreground: Option<crate::terminal::Rgb>,
+    pub background: Option<crate::terminal::Rgb>,
+    pub cursor: Option<crate::terminal::Rgb>,
 }
 
 impl Settings {
@@ -383,6 +387,10 @@ impl State {
             settings: Settings {
                 font_size: BASE_FONT,
                 shell: TextEdit::new(shell),
+                scrollback_limit_bytes: Some(10_000_000),
+                foreground: None,
+                background: None,
+                cursor: None,
             },
             palette: None,
             settings_open: false,
@@ -417,7 +425,13 @@ impl State {
     }
 
     fn create_pane(&mut self, cols: u16, rows: u16) -> Pane {
-        let view = TerminalView::new(cols, rows);
+        let mut view =
+            TerminalView::new_with_scrollback(cols, rows, self.settings.scrollback_limit_bytes);
+        view.set_default_colors(
+            self.settings.foreground,
+            self.settings.background,
+            self.settings.cursor,
+        );
         let pty = self.spawn_pty(cols, rows);
         Pane { view, pty }
     }
@@ -708,11 +722,36 @@ impl State {
 
     /// Start PTYs for the initial tab (and quick terminal if present) once the
     /// Rune waker is available.
-    /// Apply user configuration (font size and default shell command) loaded
-    /// from the existing rustty/Ghostty config files.
+    /// Apply user configuration (font size, shell command, colours and
+    /// scrollback limit) loaded from the existing rustty/Ghostty config files.
     pub fn apply_config(&mut self, cfg: &rustty_config::Config) {
         if cfg.font_size.is_finite() && cfg.font_size > 0.0 {
             self.settings.font_size = cfg.font_size.clamp(9.0, 24.0);
+        }
+        self.settings.scrollback_limit_bytes = cfg.scrollback_limit_bytes.optional();
+        let fg = cfg.foreground.to_terminal_rgb();
+        let bg = cfg.background.to_terminal_rgb();
+        self.settings.foreground = Some(crate::terminal::Rgb::new(fg.r, fg.g, fg.b));
+        self.settings.background = Some(crate::terminal::Rgb::new(bg.r, bg.g, bg.b));
+        self.settings.cursor = cfg
+            .cursor_color
+            .and_then(|c| c.to_terminal_rgb())
+            .map(|c| crate::terminal::Rgb::new(c.r, c.g, c.b));
+        for tab in &mut self.tabs {
+            for pane in tab.panes.values_mut() {
+                pane.view.set_default_colors(
+                    self.settings.foreground,
+                    self.settings.background,
+                    self.settings.cursor,
+                );
+            }
+        }
+        if let Some(quick) = &mut self.quick {
+            quick.pane.view.set_default_colors(
+                self.settings.foreground,
+                self.settings.background,
+                self.settings.cursor,
+            );
         }
         if let Some(command) = &cfg.command {
             let shell = match command {
@@ -799,14 +838,27 @@ mod tests {
     }
 
     #[test]
-    fn apply_config_sets_font_size_and_shell() {
+    fn apply_config_sets_font_shell_colors_and_scrollback() {
         let mut state = State::new(false);
         let mut cfg = rustty_config::Config::default_config();
         cfg.font_size = 17.0;
         cfg.command = Some(rustty_config::Command::Shell(b"/bin/zsh".to_vec()));
+        cfg.foreground = rustty_config::value_types::Color { r: 1, g: 2, b: 3 };
+        cfg.background = rustty_config::value_types::Color { r: 4, g: 5, b: 6 };
+        cfg.scrollback_limit_bytes =
+            rustty_config::value_types::ScrollbackLimitBytes::parse_cli(Some(b"1048576")).unwrap();
         state.apply_config(&cfg);
         assert_eq!(state.settings.font_size, 17.0);
         assert_eq!(state.settings.shell.text, "/bin/zsh");
+        assert_eq!(
+            state.settings.foreground,
+            Some(crate::terminal::Rgb::new(1, 2, 3))
+        );
+        assert_eq!(
+            state.settings.background,
+            Some(crate::terminal::Rgb::new(4, 5, 6))
+        );
+        assert_eq!(state.settings.scrollback_limit_bytes, Some(1_048_576));
     }
 
     #[test]

@@ -68,10 +68,14 @@ pub struct TerminalView {
 
 impl TerminalView {
     pub fn new(cols: u16, rows: u16) -> Self {
+        Self::new_with_scrollback(cols, rows, Some(10_000_000))
+    }
+
+    pub fn new_with_scrollback(cols: u16, rows: u16, max_scrollback_bytes: Option<usize>) -> Self {
         let opts = Options {
             cols,
             rows,
-            max_scrollback_bytes: Some(10_000_000),
+            max_scrollback_bytes,
             max_scrollback_lines: None,
             colors: Colors::default(),
             default_modes: rustty_vt::modes::ModePacked::default(),
@@ -137,6 +141,26 @@ impl TerminalView {
 
     pub fn terminal(&self) -> &Terminal {
         &self.terminal
+    }
+
+    /// Apply configured default colours to the terminal and refresh the
+    /// rendered snapshot.
+    pub fn set_default_colors(&mut self, fg: Option<Rgb>, bg: Option<Rgb>, cursor: Option<Rgb>) {
+        let to_vt = |c: Rgb| color::RGB {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+        };
+        if let Some(fg) = fg {
+            self.terminal.colors.foreground = color::DynamicRGB::init(to_vt(fg));
+        }
+        if let Some(bg) = bg {
+            self.terminal.colors.background = color::DynamicRGB::init(to_vt(bg));
+        }
+        if let Some(cursor) = cursor {
+            self.terminal.colors.cursor = color::DynamicRGB::init(to_vt(cursor));
+        }
+        self.refresh();
     }
 
     /// Scroll the viewport through scrollback (negative moves toward earlier
