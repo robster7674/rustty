@@ -17,10 +17,6 @@ pub enum Runtime {
     #[default]
     None,
 
-    /// GTK4. Rich windowed application. This uses a full GObject-based
-    /// approach to building the application.
-    Gtk,
-
     /// Rune. Cross-platform Rust UI (macOS, Windows, Linux/FreeBSD, web and
     /// mobile targets) backed by the shared terminal engine. This is the
     /// default desktop runtime; GTK remains available through the legacy

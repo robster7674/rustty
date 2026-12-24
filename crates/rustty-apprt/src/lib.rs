@@ -60,53 +60,7 @@
 // constant, and with it the port's `MUST_DRAW_FROM_APP_THREAD` trait const.)
 pub mod browser;
 pub mod embedded;
-// PORT NOTE (R5): the reference re-exports `gtk` unconditionally (`apprt.zig:17`
-// `pub const gtk = @import("apprt/gtk.zig");`) and lets the comptime `runtime`
-// switch pick it (`apprt.zig:45` `.gtk => gtk,`). In rustty the selector is a
-// `cfg` instead: the GTK backend is a NATIVE gtk4-rs apprt (AD-1) — a sibling of
-// `embedded`/`none` that `impl`s the `rustty_apprt_api` seam directly against
-// GObject widgets, NOT an app over the libghostty C ABI (that is the
-// macOS/Swift path, `rustty-apprt-c`, which this leaves untouched).
-//
-// The gtk4-rs deps are BOTH target-gated (Linux/FreeBSD) and `gtk`-feature-
-// optional (`Cargo.toml`), so the macOS/embedded build is byte-behavior-identical
-// whether or not the feature is named. `Runtime::Gtk` is already the Linux AND
-// FreeBSD default (`rustty-build-config/src/apprt.rs:26-36`, the port of
-// `apprt/runtime.zig:14-24` `.linux, .freebsd => .gtk`); the `rustty` bin binds
-// it in L5.5.
-//
-// PORT NOTE (W2D/F-002): the OS half of the gate is `any(linux, freebsd)`, not
-// `linux` — the reference has NO os.tag guard on the gtk apprt at all; the only
-// OS input is `Runtime.default()` (`runtime.zig:18` `.linux, .freebsd => .gtk`),
-// so FreeBSD builds and launches the SAME GTK application Linux does. gtk4-rs
-// discovers its libraries through pkg-config with no OS assumption, and FreeBSD
-// ports ships gtk4/libadwaita/gtk4-layer-shell/wayland/x11.
-#[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))]
-pub mod gtk;
 pub mod none;
-
-/// Whether the GTK winproto X11 / Wayland arms are built into this crate:
-/// the reference's `build_options.x11` / `build_options.wayland`, whose
-/// defaults come from the system GTK4's targets (`src/build/gtk.zig`,
-/// S65-F6). Decided by `build.rs`; see `gtk_targets.rs`.
-pub const GTK_X11: bool = cfg!(rustty_gtk_x11);
-/// See [`GTK_X11`].
-pub const GTK_WAYLAND: bool = cfg!(rustty_gtk_wayland);
-
-#[cfg(test)]
-mod gtk_targets;
-
-// TEST-ONLY (P7-W7 T2): `gtk/scale.rs`'s pure functions and their seven
-// reference tests (`scale.zig`) name no GTK type, so they also run where the GTK
-// backend is not built (its widget helpers are cfg-gated inside the file). Where
-// the backend IS built, the same tests run as `gtk::scale::tests`.
-#[cfg(all(
-    test,
-    not(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))
-))]
-#[path = "gtk/scale.rs"]
-#[allow(dead_code)]
-mod gtk_scale;
 
 // TEST-ONLY: the capture `log::Log` the restored `LOG`-row sites are asserted
 // against (stage 14d-3). Not part of any published surface.
@@ -213,7 +167,6 @@ fn init_signals() {
 fn zig_runtime(rt: rustty_build_config::Runtime) -> &'static str {
     match rt {
         rustty_build_config::Runtime::None => ".none",
-        rustty_build_config::Runtime::Gtk => ".gtk",
         rustty_build_config::Runtime::Rune => ".rune",
     }
 }
@@ -575,9 +528,6 @@ pub fn init_with_action(action_detected: bool) -> Result<rustty_core::Logging, I
     // spelled as the same two-arm cfg here. Off the gtk gate this is byte-
     // identical to the previous unconditional `rustty_os::resourcesDir()` — the
     // none/embedded/browser alias.
-    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))]
-    let resources_dir = gtk::resources_dir().map_err(InitError::ResourcesDir)?;
-    #[cfg(not(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk")))]
     let resources_dir = rustty_os::resourcesDir().map_err(InitError::ResourcesDir)?;
 
     // Populate the config crate's `.resources` theme-search seam (BREAK #1)
@@ -702,7 +652,7 @@ mod bootstrap_tests {
         // The build's own values, whichever backend options it was built with:
         // each line is one of the reference's `{}` renderings.
         assert!(
-            ["runtime=.none", "runtime=.gtk"].contains(&runtime_line().as_str()),
+            ["runtime=.none", "runtime=.rune"].contains(&runtime_line().as_str()),
             "{}",
             runtime_line()
         );
@@ -736,7 +686,6 @@ mod bootstrap_tests {
     fn init_log_values_use_zig_rendering() {
         use rustty_build_config::{font, renderer, Runtime};
         assert_eq!(".none", zig_runtime(Runtime::None));
-        assert_eq!(".gtk", zig_runtime(Runtime::Gtk));
         assert_eq!(".rune", zig_runtime(Runtime::Rune));
         assert_eq!(
             ".freetype_windows",

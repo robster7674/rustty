@@ -79,7 +79,6 @@ jobs:
       - build-linux
       - build-nix
       - build-macos-xcode-27
-      - test-gtk
       - test-simd
       - test-sentry-linux
       - test-i18n
@@ -884,45 +883,11 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
 
-      # The XCFramework the Xcode project links against. This also covers
-      # `xtask xcframework`, which G-XTASK otherwise runs only under an opt-in
-      # env var because of its cost.
-      # `xtask xcframework` builds the universal library by default (the
-      # reference's `-Dxcframework-target` default), which needs the x86_64
-      # standard library.
-      - name: Install the macOS targets
-        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build the Rune UI
+        run: cargo build -p rustty-rune --locked
 
-      - name: Build RusttyKit.xcframework
-        run: cargo run --release -p xtask -- xcframework
-
-      # Resources the Copy-Resources build phase consumes.
-      - name: Stage share/ resources
-        run: cargo run --release -p xtask -- resources
-
-      - name: Build the app
-        run: |
-          set -euo pipefail
-          cd macos
-          xcodebuild -project Rustty.xcodeproj -scheme Rustty \
-            -configuration Debug \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO | tail -40
-
-      # `Rustty.xctestplan` + `RusttyUITests/` have never been executed by
-      # anything. Unit tests only: the UI tests need a booted GUI session that
-      # a headless runner does not provide, and pretending otherwise would put
-      # a permanently-red or permanently-skipped job in the required set.
-      - name: Run the Xcode unit tests
-        run: |
-          set -euo pipefail
-          cd macos
-          xcodebuild test -project Rustty.xcodeproj -scheme Rustty \
-            -configuration Debug \
-            -derivedDataPath build \
-            -destination 'platform=macOS' \
-            -only-testing:RusttyTests \
-            CODE_SIGNING_ALLOWED=NO | tail -60
+      - name: Test the Rune UI
+        run: cargo test -p rustty-rune --locked
 
   # ── The remaining test.yml jobs (parity tail CI-1, NEW-FINDINGS N376) ───────
   # Each job below ports the reference job it is named after
@@ -1367,53 +1332,6 @@ jobs:
       - name: Build with Xcode 27
         run: cargo run --release -p xtask -- xcframework
 
-  # test-gtk: every combination of the X11 and Wayland arms (N376 gap 13).
-  # `-Dgtk-x11=<b>` / `-Dgtk-wayland=<b>` are the `x11` / `wayland` features
-  # (each allows its arm) plus RUSTTY_GTK_X11 / RUSTTY_GTK_WAYLAND (which
-  # force it on or off, S65-F6). `--no-default-features` drops `simd`, a
-  # separate option, so it is named again.
-  test-gtk:
-    strategy:
-      fail-fast: false
-      matrix:
-        x11: ["true", "false"]
-        wayland: ["true", "false"]
-    name: GTK x11=${{ matrix.x11 }} wayland=${{ matrix.wayland }}
-    runs-on: ubuntu-latest
-    needs: ci
-    env:
-      RUSTTY_GTK_X11: ${{ matrix.x11 }}
-      RUSTTY_GTK_WAYLAND: ${{ matrix.wayland }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Install Rust toolchain (pinned via rust-toolchain.toml)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Install the GTK build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y blueprint-compiler gettext libglib2.0-dev \
-            libgtk-4-dev libadwaita-1-dev libgtk4-layer-shell-dev
-
-      - name: Select the features
-        run: |
-          feats=simd,gtk
-          if [ "$RUSTTY_GTK_X11" = "true" ]; then feats="$feats,x11"; fi
-          if [ "$RUSTTY_GTK_WAYLAND" = "true" ]; then feats="$feats,wayland"; fi
-          echo "RUSTTY_GTK_FEATURES=$feats" >> "$GITHUB_ENV"
-
-      - name: Test
-        run: |
-          cargo test -p rustty-apprt -p rustty --locked \
-            --no-default-features --features "$RUSTTY_GTK_FEATURES"
-
-      - name: Build
-        run: |
-          cargo build -p rustty --locked \
-            --no-default-features --features "$RUSTTY_GTK_FEATURES"
-
   # test-simd: `zig build test -Dsimd={true,false}` (NEW-FINDINGS N420). The
   # app tier's crates that carry the `simd` feature, plus rustty-simd itself;
   # `-Dsimd=false` is `--no-default-features`, with the GTK app's default
@@ -1454,7 +1372,7 @@ jobs:
           fi
           cargo build -p rustty-apprt-c --locked "${flags[@]}"
           if [ "$SIMD" != "true" ]; then
-            flags+=(--features "rustty/gtk,rustty/wayland,rustty/x11")
+            true
           fi
           cargo test --no-fail-fast --locked -p rustty-simd -p rustty-core \
             -p rustty-apprt -p rustty-cli -p rustty-bench -p rustty-apprt-c \

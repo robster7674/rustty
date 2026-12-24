@@ -344,154 +344,26 @@ pub fn main() {
         std::process::exit(0);
     }
 
-    #[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))]
-    if build_config::app_runtime() == build_config::Runtime::Gtk {
-        // `run_gtk` diverges (`-> !`): every arm ends in `std::process::exit`
-        // after running the reference's `terminate`/`destroy` teardown, so control
-        // never returns to the placeholder below.
-        run_gtk(&state.logging);
-    }
-
-    // `apprt.Runtime` is exactly `{ none, gtk }` (`apprt/runtime.zig:5-25`) and
-    // both arms are handled above: `.none` exits after the usage banner, and
-    // `.gtk` (the Linux/FreeBSD default) always has its backend compiled, which
-    // the `compile_error!` below enforces. So this point is unreachable (R7).
-    // PORT NOTE (parity S44-F5): CORRECTION, this used to be an
-    // `unimplemented!("GUI launch has no compiled backend in this build ...")`
-    // leaf, reached by a Linux/FreeBSD build without the `gtk` feature, a
-    // configuration the reference cannot produce.
+    // `apprt.Runtime` is `{ none, rune }`: `.none` exits after the usage banner
+    // and `.rune` hands off to the Rune UI above under the `rune` feature.
     unreachable!(
         "app_runtime={:?} has no launch arm",
         build_config::app_runtime()
     );
 }
 
-// A Linux/FreeBSD `rustty` binary's runtime is `.gtk` (`apprt/runtime.zig:14-24`,
-// `rustty-build-config/src/apprt.rs` `default_for`), and the reference always
-// compiles that runtime's backend. Building the binary there without the `gtk`
-// feature would give it a runtime with no backend, so it is refused at build
-// time (parity S44-F5).
+// Desktop `rustty` binaries use the cross-platform Rune UI. Building one
+// without the default `rune` feature leaves no launch arm.
 #[cfg(all(
-    any(target_os = "linux", target_os = "freebsd"),
-    not(feature = "gtk"),
+    any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "macos",
+        target_os = "windows"
+    ),
     not(feature = "rune")
 ))]
-compile_error!(
-    "the rustty binary needs the `rune` feature (default) or the legacy `gtk` \
-     feature on Linux and FreeBSD"
-);
-
-/// PORTS: `main_ghostty.zig:96-112` — the GUI launch leaf for the NATIVE gtk4-rs
-/// apprt backend. Faithfully reproduces the reference sequence:
-///
-/// ```zig
-/// const app: *App = try App.create(alloc);   // App = CoreApp (src/App.zig)
-/// defer app.destroy();
-/// var app_runtime: apprt.App = undefined;
-/// try app_runtime.init(app, .{});
-/// defer app_runtime.terminate();
-/// if (@hasDecl(apprt.App, "startQuitTimer")) app_runtime.startQuitTimer();
-/// try app_runtime.run();
-/// ```
-///
-/// `App` (reference `src/App.zig`) → [`rustty_core::app::App`] over the GTK apprt
-/// [`App`](rustty_apprt::gtk::App); `app_runtime.init(app, .{})` →
-/// [`gtk::App::init`](rustty_apprt::gtk::App::init) (the core-app pointer is a
-/// stable heap backref via [`Box`]); `app_runtime.run()` →
-/// [`gtk::App::run`](rustty_apprt::gtk::App::run) (the hand-rolled event loop that
-/// ticks the core app, `class/application.zig:474-592`).
-///
-/// The two reference `defer`s discharge in LIFO order — `terminate` then
-/// `destroy` — on every exit path, and `run`'s error propagates THROUGH them (the
-/// reference `try`): both are performed explicitly before the final
-/// `std::process::exit`, which — like the reference `posix.exit` / normal `main`
-/// return — is the process end (`run_gtk` returns `!`).
-#[cfg(all(any(target_os = "linux", target_os = "freebsd"), feature = "gtk"))]
-fn run_gtk(logging: &Logging) -> ! {
-    use allocator_api2::alloc::Global;
-    use rustty_apprt::gtk;
-    use rustty_core::app::App as CoreApp;
-
-    // const app: *App = try App.create(alloc);   defer app.destroy();
-    //   `App.create` → `rustty_core::App::create`; the reference `alloc` param is
-    //   the workspace's global allocator (`allocator_api2::alloc::Global`). The
-    //   returned `Box` is the reference's stable `*App` heap pointer.
-    let mut core_app: Box<CoreApp<gtk::App>> = match CoreApp::<gtk::App>::create(Global) {
-        Ok(app) => app,
-        // `try App.create` — a create failure (font `SharedGridSet` init, or since
-        // `40d5b860d` `error.DeviceFailed`: no render device, e.g. no EGL driver
-        // could be loaded, which `App.init` has already explained in its own
-        // `failed to initialize render device` line and the device's EGL
-        // diagnosis) aborts startup before any window exists. The reference
-        // propagates it out of `main` (nonzero exit, `error: DeviceFailed`); the
-        // port logs and exits 1 (no teardown is owed — `App.init` released what it
-        // built).
-        Err(err) => {
-            log_fn(
-                LogLevel::Err,
-                &format!("failed to initialize the app error={err:?}"),
-                logging,
-            );
-            // defer global.deinit();  (the `try` propagates through it)
-            rustty_apprt::deinit();
-            std::process::exit(1);
-        }
-    };
-    // The reference passes `app` (its already-stable address) as the runtime App's
-    // backref; the `Box`'s heap address is stable for the app's lifetime.
-    let core_ptr: *mut CoreApp<gtk::App> = &mut *core_app;
-
-    // var app_runtime: apprt.App = undefined; try app_runtime.init(app, .{});
-    //   defer app_runtime.terminate();
-    //   `gtk::App::init`'s `InitError` is uninhabited (the reference `init` is
-    //   infallible in Rust — OOM aborts in the global allocator), so the `Err` arm
-    //   is unreachable and matched with `match err {}`.
-    let app_runtime = match gtk::App::init(core_ptr.cast()) {
-        Ok(rt) => rt,
-        Err(err) => match err {},
-    };
-
-    // if (@hasDecl(apprt.App, "startQuitTimer")) app_runtime.startQuitTimer();
-    //   PORT NOTE: for the GTK apprt this `@hasDecl` probe is comptime-FALSE, so
-    //   the reference elides the call. `startQuitTimer` is a PRIVATE method of the
-    //   `Application` GObject (`class/application.zig:823`), reached only via the
-    //   `.quit_timer` apprt action (`:2381`); it is NOT a public decl of the gtk
-    //   `apprt.App` (`App.zig` exposes only init/run/terminate/wakeup/
-    //   performAction/performIpc/redrawInspector). Hence `gtk::App` has no
-    //   `start_quit_timer` and nothing is ported here. (The probe is true only for
-    //   the macOS apprt, whose `App` does declare it.)
-
-    // try app_runtime.run();
-    let result = app_runtime.run();
-
-    // The two reference `defer`s, discharged LIFO on the way out (the reference
-    // `try` propagates the error THROUGH them): terminate first, then destroy.
-    // defer app_runtime.terminate();
-    app_runtime.terminate();
-    // defer app.destroy();
-    core_app.destroy();
-    // defer global.deinit();
-    //   PORT NOTE (parity S43-F4 / S44-F2): `main`'s first `defer`, so it runs
-    //   last, after `destroy`, on the normal return AND when `run` fails. This
-    //   is the one path where the reference reaches it (every other path ends
-    //   in `posix.exit`). CORRECTION: it used to be skipped here, so the crash
-    //   reporter was never flushed on a normal GTK exit.
-    rustty_apprt::deinit();
-
-    match result {
-        // The reference `main` returns normally after `run` → exit 0.
-        Ok(()) => std::process::exit(0),
-        // `try app_runtime.run()` failing propagates out of `main` (nonzero exit).
-        Err(err) => {
-            log_fn(
-                LogLevel::Err,
-                &format!("the GTK event loop exited with an error={err:?}"),
-                logging,
-            );
-            std::process::exit(1);
-        }
-    }
-}
+compile_error!("the rustty desktop binary requires the `rune` feature");
 
 /// Log severity — the reference `std.log.Level` (`.debug`/`.info`/`.warn`/`.err`).
 #[derive(Clone, Copy)]

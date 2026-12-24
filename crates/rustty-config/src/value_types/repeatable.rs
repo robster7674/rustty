@@ -1112,14 +1112,7 @@ impl RepeatableCommand {
             //     cmd.translated()
             // else
             //     cmd;
-            let localized = if matches!(
-                rustty_build_config::app_runtime(),
-                rustty_build_config::Runtime::Gtk
-            ) {
-                cmd.translated()
-            } else {
-                cmd
-            };
+            let localized = cmd;
             // self.value_c.appendAssumeCapacity(try localized.cval(alloc));
             //
             // PORT NOTE: `cval` is `!C` (OOM only); the Rust port aborts on

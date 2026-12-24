@@ -39,7 +39,6 @@ mod tests {
     #[test]
     fn reify_runtime() {
         let _ = Runtime::None;
-        let _ = Runtime::Gtk;
         let _ = Runtime::Rune;
     }
 }

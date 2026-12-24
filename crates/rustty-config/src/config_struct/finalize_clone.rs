@@ -276,27 +276,6 @@ impl Config {
             // Rune owns its own windowing; GTK-only single-instance defaults do
             // not apply.
             rustty_build_config::Runtime::Rune => {}
-            // .gtk => {
-            rustty_build_config::Runtime::Gtk => {
-                // switch (self.@"gtk-single-instance") {
-                match self.gtk_single_instance {
-                    // .true, .false => {},
-                    GtkSingleInstance::True | GtkSingleInstance::False => {}
-                    // For detection, we assume single instance unless we're
-                    // in a CLI environment, then we disable single instance.
-                    // .detect => self.@"gtk-single-instance" = if (probable_cli)
-                    //     .false
-                    // else
-                    //     .true,
-                    GtkSingleInstance::Detect => {
-                        self.gtk_single_instance = if probable_cli {
-                            GtkSingleInstance::False
-                        } else {
-                            GtkSingleInstance::True
-                        };
-                    }
-                }
-            }
         }
 
         // Default our click interval

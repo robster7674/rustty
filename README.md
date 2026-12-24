@@ -143,8 +143,7 @@ CPU-specific SIMD instructions. Etc.
 
 #### Rich Windowing Features
 
-The Mac and Linux (build with GTK) apps support multi-window, tabbing, and
-splits with additional features such as tab renaming, coloring, etc. These
+The cross-platform Rune app supports tabs, splits, command palette, quick terminal and settings with a single Rust UI codebase. These
 features allow for a higher degree of organization and customization than
 single-window terminals.
 
@@ -154,11 +153,11 @@ Rustty is a cross-platform terminal emulator but we don't aim for a
 least-common-denominator experience. There is a large, shared core written
 in Rust but we do a lot of platform-native things:
 
-- The macOS app is a true SwiftUI-based application with all the things you
-  would expect such as real windowing, menu bars, a settings GUI, etc.
-- macOS uses a true Metal renderer with CoreText for font discovery.
-- macOS supports AppleScript, Apple Shortcuts (AppIntents), etc.
-- The Linux app is built with GTK.
+- The desktop UI is built with Rune (github.com/anomalyco/rune) for macOS,
+  Windows, Linux and FreeBSD, replacing the previous SwiftUI and GTK apps.
+- The Rune renderer targets Metal, DX12 and Vulkan with Rune's own text stack.
+- Platform-specific integrations (AppleScript, App Intents, systemd) are
+  handled by narrow platform adapters.
 - The Linux app integrates deeply with systemd if available for things
   like always-on, new windows in a single instance, cgroup isolation, etc.
 
