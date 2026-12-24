@@ -1,6 +1,6 @@
 # Rustty on Rune: Cross-Platform UI PRD
 
-Status: Draft — Phase 2 core chrome implemented, GTK and SwiftUI backends removed, Rune is the only desktop runtime on branch `rune-ui` · 2026-12-24 · Repository: robster7674/rustty (fork of AirelyDev/rustty) · Rune pin: e03219e4bda8c263abf7883cf95a2f6a43a24687 (anomalyco/rune)
+Status: Draft — v1.3 · Phase 2 core chrome implemented, GTK and SwiftUI backends removed, Rune is the only desktop runtime on branch `rune-ui` · 2026-12-24 · Repository: robster7674/rustty (fork of AirelyDev/rustty) · Rune pin: e03219e4bda8c263abf7883cf95a2f6a43a24687 (anomalyco/rune)
 
 ## 1. Summary
 
